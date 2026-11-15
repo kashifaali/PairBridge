@@ -1,26 +1,25 @@
-// The module 'vscode' contains the VS Code extensibility API
-// Import the module and reference it with the alias vscode in your code below
 import * as vscode from 'vscode';
+import { DemoSharedDocumentProvider, demoSharedUri } from './demoSharedDocumentProvider';
+import { registerSessionCommands } from './sessionCommands';
 
-// This method is called when your extension is activated
-// Your extension is activated the very first time the command is executed
 export function activate(context: vscode.ExtensionContext) {
+	registerSessionCommands(context);
+	const provider = new DemoSharedDocumentProvider();
 
-	// Use the console to output diagnostic information (console.log) and errors (console.error)
-	// This line of code will only be executed once when your extension is activated
-	console.log('Congratulations, your extension "pairbridge" is now active!');
-
-	// The command has been defined in the package.json file
-	// Now provide the implementation of the command with registerCommand
-	// The commandId parameter must match the command field in package.json
-	const disposable = vscode.commands.registerCommand('pairbridge.helloWorld', () => {
-		// The code you place here will be executed every time your command is executed
-		// Display a message box to the user
-		vscode.window.showInformationMessage('Hello World from pairbridge!');
-	});
-
-	context.subscriptions.push(disposable);
+	context.subscriptions.push(
+		provider,
+		vscode.workspace.registerTextDocumentContentProvider(demoSharedUri.scheme, provider),
+		vscode.commands.registerCommand('pairbridge.openDemoSharedFile', async () => {
+			const viewColumn = vscode.window.activeTextEditor
+				? vscode.ViewColumn.Beside
+				: vscode.ViewColumn.One;
+			const document = await vscode.workspace.openTextDocument(demoSharedUri);
+			const tsxDocument = await vscode.languages.setTextDocumentLanguage(document, 'typescriptreact');
+			await vscode.window.showTextDocument(tsxDocument, { viewColumn, preview: false });
+		}),
+		vscode.commands.registerCommand('pairbridge.updateDemoSharedFile', () => {
+			const revision = provider.update();
+			void vscode.window.showInformationMessage(`PairBridge demo updated to revision ${revision}.`);
+		})
+	);
 }
-
-// This method is called when your extension is deactivated
-export function deactivate() {}

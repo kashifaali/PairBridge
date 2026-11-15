@@ -1,0 +1,19 @@
+{
+  "name": "@pairbridge/server",
+  "version": "0.0.1",
+  "private": true,
+  "main": "./out/index.js",
+  "types": "./out/index.d.ts",
+  "scripts": {
+    "compile": "tsc -b",
+    "test": "pnpm run compile && node --test out/test/*.test.js",
+    "start": "pnpm run compile && node out/main.js"
+  },
+  "dependencies": {
+    "@pairbridge/protocol": "workspace:*",
+    "socket.io": "^4.8.0"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.0"
+  }
+}

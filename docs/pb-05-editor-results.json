@@ -1,0 +1,48 @@
+{
+  "experiment": "PB-05 E4 native typing",
+  "node": "v24.22.1",
+  "editor": "1.145.2",
+  "topology": "VS Code host + production FileSharing source controller + synthetic local file + test relay + remote client on loopback; no remote editor rendering measured.",
+  "cases": [
+    {
+      "initialContentBytes": 8192,
+      "edits": 30,
+      "deliveredSnapshots": 5,
+      "deliveriesDuringTyping": 4,
+      "elapsedMs": 1673.43,
+      "lastEditToConvergenceMs": 269.71,
+      "latestEditAgeAtReceiptMs": [
+        8.51,
+        34.28,
+        36.17,
+        32.25,
+        269.4
+      ],
+      "unforcedGcProcessMemoryDeltaBytes": {
+        "heapUsed": -3663128,
+        "rss": 9498624
+      },
+      "converged": true
+    },
+    {
+      "initialContentBytes": 131072,
+      "edits": 30,
+      "deliveredSnapshots": 5,
+      "deliveriesDuringTyping": 4,
+      "elapsedMs": 1621.45,
+      "lastEditToConvergenceMs": 269.41,
+      "latestEditAgeAtReceiptMs": [
+        31.39,
+        1.19,
+        34.86,
+        30.18,
+        269.07
+      ],
+      "unforcedGcProcessMemoryDeltaBytes": {
+        "heapUsed": -5488852,
+        "rss": 5816320
+      },
+      "converged": true
+    }
+  ]
+}

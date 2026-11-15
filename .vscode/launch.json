@@ -10,12 +10,41 @@
 			"type": "extensionHost",
 			"request": "launch",
 			"args": [
+				"--disable-extensions",
 				"--extensionDevelopmentPath=${workspaceFolder}"
 			],
 			"outFiles": [
 				"${workspaceFolder}/out/**/*.js"
 			],
-			"preLaunchTask": "${defaultBuildTask}"
+			"preLaunchTask": "PairBridge: watch"
+		},
+		{
+			"name": "PB-03 Host",
+			"type": "extensionHost",
+			"request": "launch",
+			"args": [
+				"--disable-extensions",
+				"--extensionDevelopmentPath=${workspaceFolder}"
+			],
+			"outFiles": ["${workspaceFolder}/out/**/*.js"]
+		},
+		{
+			"name": "PB-03 Participant",
+			"type": "node",
+			"request": "launch",
+			"program": "${workspaceFolder}/scripts/launch-participant.cjs",
+			"args": ["${execPath}"],
+			"autoAttachChildProcesses": false,
+			"killBehavior": "polite",
+			"skipFiles": ["<node_internals>/**"]
+		}
+	],
+	"compounds": [
+		{
+			"name": "PB-03: Two Participants",
+			"configurations": ["PB-03 Host", "PB-03 Participant"],
+			"preLaunchTask": "PairBridge: watch",
+			"stopAll": true
 		}
 	]
 }

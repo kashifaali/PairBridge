@@ -1,44 +1,223 @@
 {
   "name": "pairbridge",
   "displayName": "pairbridge",
-  "description": "PairBridge is a VS Code extension that lets developers view a teammate’s live code, browse shared files, and copy snippets without leaving their editor. It aims to make debugging and collaboration easier, with permission-based editing planned for future releases.",
+  "description": "PairBridge is a VS Code extension that lets developers view a teammate\u2019s live code, browse shared files, and copy snippets without leaving their editor. It aims to make debugging and collaboration easier, with permission-based editing planned for future releases.",
   "version": "0.0.1",
   "engines": {
-    "vscode": "^1.146.0"
+    "vscode": "^1.145.0"
   },
   "categories": [
     "Other"
   ],
-  "activationEvents": [],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "main": "./out/extension.js",
   "contributes": {
     "commands": [
       {
-        "command": "pairbridge.helloWorld",
-        "title": "Hello World"
+        "command": "pairbridge.openDemoSharedFile",
+        "title": "Open Demo Shared File",
+        "category": "PairBridge"
+      },
+      {
+        "command": "pairbridge.updateDemoSharedFile",
+        "title": "Update Demo Shared File",
+        "category": "PairBridge"
+      },
+      {
+        "command": "pairbridge.startSession",
+        "title": "Start Session",
+        "category": "PairBridge",
+        "enablement": "(!pairbridge.sessionState || pairbridge.canStartSession) && !pairbridge.busy"
+      },
+      {
+        "command": "pairbridge.joinSession",
+        "title": "Join Session",
+        "category": "PairBridge",
+        "enablement": "(!pairbridge.sessionState || pairbridge.canJoinSession) && !pairbridge.busy"
+      },
+      {
+        "command": "pairbridge.reviewJoinRequests",
+        "title": "Review Join Requests",
+        "category": "PairBridge",
+        "enablement": "(pairbridge.canReviewJoinRequests) && !pairbridge.busy"
+      },
+      {
+        "command": "pairbridge.copyInviteCode",
+        "title": "Copy Invite Code",
+        "category": "PairBridge",
+        "enablement": "(pairbridge.canCopyInviteCode) && !pairbridge.busy"
+      },
+      {
+        "command": "pairbridge.leaveSession",
+        "title": "Leave Session",
+        "category": "PairBridge",
+        "enablement": "(pairbridge.canLeaveSession) && !pairbridge.busy"
+      },
+      {
+        "command": "pairbridge.endSession",
+        "title": "End Session",
+        "category": "PairBridge",
+        "enablement": "(pairbridge.canEndSession) && !pairbridge.busy"
+      },
+      {
+        "command": "pairbridge.sessionStatus",
+        "title": "Show Session Status",
+        "category": "PairBridge",
+        "enablement": "(!pairbridge.sessionState || pairbridge.canSessionStatus) && !pairbridge.busy"
+      },
+      {
+        "command": "pairbridge.shareCurrentFile",
+        "category": "PairBridge",
+        "title": "Share Current File",
+        "enablement": "(pairbridge.canShareCurrentFile) && !pairbridge.busy"
+      },
+      {
+        "command": "pairbridge.openSharedFile",
+        "category": "PairBridge",
+        "title": "Open Shared File",
+        "enablement": "(pairbridge.canOpenSharedFile) && !pairbridge.busy"
+      },
+      {
+        "command": "pairbridge.stopSharing",
+        "category": "PairBridge",
+        "title": "Stop Sharing",
+        "enablement": "(pairbridge.canStopSharing) && !pairbridge.busy"
+      },
+      {
+        "command": "pairbridge.resyncSharedFile",
+        "category": "PairBridge",
+        "title": "Resync Shared File",
+        "enablement": "(pairbridge.canResyncSharedFile) && !pairbridge.busy"
+      },
+      {
+        "command": "pairbridge.cancelJoin",
+        "title": "Cancel Join Request",
+        "category": "PairBridge",
+        "enablement": "(pairbridge.canCancelJoin) && !pairbridge.busy"
+      },
+      {
+        "command": "pairbridge.shareFiles",
+        "title": "Share Files",
+        "category": "PairBridge",
+        "enablement": "(pairbridge.canShareFiles) && !pairbridge.busy"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "PairBridge",
+      "properties": {
+        "pairbridge.serverUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:43123",
+          "description": "Address of the PairBridge relay. PB-03 uses a locally started relay by default."
+        },
+        "pairbridge.shareRoot": {
+          "type": "string",
+          "default": "",
+          "description": "Optional absolute sharing root. Empty uses workspace folders, or the selected file parent when no folder is open."
+        },
+        "pairbridge.excludedNames": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "maxItems": 64,
+          "default": [],
+          "description": "Additional excluded file/directory basename patterns (* wildcard). Built-in .git, node_modules, .env, .env.*, *.pem and *.key exclusions always apply."
+        }
+      }
+    },
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "pairbridge.startSession",
+          "when": "!pairbridge.sessionState || pairbridge.canStartSession"
+        },
+        {
+          "command": "pairbridge.joinSession",
+          "when": "!pairbridge.sessionState || pairbridge.canJoinSession"
+        },
+        {
+          "command": "pairbridge.reviewJoinRequests",
+          "when": "pairbridge.canReviewJoinRequests"
+        },
+        {
+          "command": "pairbridge.copyInviteCode",
+          "when": "pairbridge.canCopyInviteCode"
+        },
+        {
+          "command": "pairbridge.leaveSession",
+          "when": "pairbridge.canLeaveSession"
+        },
+        {
+          "command": "pairbridge.endSession",
+          "when": "pairbridge.canEndSession"
+        },
+        {
+          "command": "pairbridge.sessionStatus",
+          "when": "!pairbridge.sessionState || pairbridge.canSessionStatus"
+        },
+        {
+          "command": "pairbridge.shareCurrentFile",
+          "when": "pairbridge.canShareCurrentFile"
+        },
+        {
+          "command": "pairbridge.openSharedFile",
+          "when": "pairbridge.canOpenSharedFile"
+        },
+        {
+          "command": "pairbridge.stopSharing",
+          "when": "pairbridge.canStopSharing"
+        },
+        {
+          "command": "pairbridge.resyncSharedFile",
+          "when": "pairbridge.canResyncSharedFile"
+        },
+        {
+          "command": "pairbridge.cancelJoin",
+          "when": "pairbridge.canCancelJoin"
+        },
+        {
+          "command": "pairbridge.shareFiles",
+          "when": "pairbridge.canShareFiles"
+        }
+      ]
+    }
   },
   "scripts": {
     "vscode:prepublish": "pnpm run compile",
-    "compile": "tsc -p ./",
-    "watch": "tsc -watch -p ./",
+    "compile": "tsc -b tsconfig.json packages/server/tsconfig.json",
+    "watch": "tsc -b -w tsconfig.json packages/server/tsconfig.json",
     "pretest": "pnpm run compile && pnpm run lint",
-    "lint": "eslint src",
-    "test": "vscode-test"
+    "lint": "eslint src packages",
+    "test": "vscode-test",
+    "typecheck": "tsc -b tsconfig.json packages/server/tsconfig.json --pretty false",
+    "test:protocol": "pnpm run compile && node --test packages/protocol/out/test/*.test.js packages/server/out/test/*.test.js",
+    "server": "pnpm --filter @pairbridge/server start",
+    "experiment:pb05": "pnpm run compile && node packages/server/out/experiments/pb05.js",
+    "test:policy": "pnpm run compile && node --test out/experiments/sharingPolicy.test.js",
+    "test:commands": "pnpm run compile && node --test out/experiments/sessionActions.test.js"
   },
   "devDependencies": {
-    "@types/vscode": "^1.146.0",
+    "@types/vscode": "~1.145.0",
     "@types/mocha": "^10.0.10",
     "@types/node": "24.x",
     "typescript-eslint": "^8.61.1",
     "eslint": "^10.5.0",
     "typescript": "^6.0.3",
     "@vscode/test-cli": "^0.0.15",
-    "@vscode/test-electron": "^3.0.0"
+    "@vscode/test-electron": "^3.0.0",
+    "@pairbridge/server": "workspace:*"
   },
   "overrides": {
     "diff": "^8.0.4",
     "serialize-javascript": "^7.0.6"
+  },
+  "packageManager": "pnpm@10.34.4",
+  "dependencies": {
+    "@pairbridge/protocol": "workspace:*",
+    "socket.io-client": "^4.8.0"
   }
 }

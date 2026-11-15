@@ -1,0 +1,27 @@
+import type { SessionState } from './sessionClient';
+import { MAX_SHARED_FILES_PER_OWNER } from '@pairbridge/protocol';
+
+export const sessionActions = ['startSession', 'joinSession', 'cancelJoin', 'copyInviteCode', 'reviewJoinRequests',
+	'leaveSession', 'endSession', 'shareCurrentFile', 'shareFiles', 'openSharedFile', 'stopSharing', 'resyncSharedFile', 'sessionStatus'] as const;
+export type SessionAction = typeof sessionActions[number];
+export function actionContext(action: SessionAction): string { return `pairbridge.can${action[0].toUpperCase()}${action.slice(1)}`; }
+
+export function availableSessionActions(state: SessionState, files: {
+	owned: number; available: number; pendingRequests: number; shareableEditor: boolean; remoteEditor: boolean;
+}): Set<SessionAction> {
+	const actions = new Set<SessionAction>(['sessionStatus']);
+	if (state.kind === 'idle') { actions.add('startSession'); actions.add('joinSession'); return actions; }
+	if (state.kind === 'pending') { actions.add('cancelJoin'); return actions; }
+	if (state.kind === 'host') {
+		actions.add('copyInviteCode'); actions.add('endSession');
+		if (files.pendingRequests) { actions.add('reviewJoinRequests'); }
+	} else { actions.add('leaveSession'); }
+	if (files.owned < MAX_SHARED_FILES_PER_OWNER) {
+		actions.add('shareFiles');
+		if (files.shareableEditor) { actions.add('shareCurrentFile'); }
+	}
+	if (files.owned) { actions.add('stopSharing'); }
+	if (files.available) { actions.add('openSharedFile'); }
+	if (files.remoteEditor) { actions.add('resyncSharedFile'); }
+	return actions;
+}

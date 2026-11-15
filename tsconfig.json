@@ -1,8 +1,10 @@
 {
+    "extends": "./tsconfig.base.json",
     "compilerOptions": {
         "module": "Node16",
         "target": "ES2022",
         "outDir": "out",
+        "tsBuildInfoFile": "out/extension.tsbuildinfo",
         "lib": [
             "ES2022"
         ],
@@ -17,5 +19,7 @@
         // "noImplicitReturns": true, /* Report error when not all code paths in function return a value. */
         // "noFallthroughCasesInSwitch": true, /* Report errors for fallthrough cases in switch statement. */
         // "noUnusedParameters": true,  /* Report errors on unused parameters. */
-    }
+    },
+    "include": ["src/**/*.ts"],
+    "references": [{ "path": "./packages/protocol" }, { "path": "./packages/server" }]
 }
