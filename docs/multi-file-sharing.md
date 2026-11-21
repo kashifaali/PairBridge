@@ -1,5 +1,7 @@
 # Multiple selected files and session-aware commands
 
+> Historical milestone snapshot. The [PB-07/08 guide](pb-07-08-sharing-scope.md) supersedes earlier implicit-root authorization, symlink policy, and protocol-v1 instructions.
+
 Local implementation update, 15 November 2026. This supersedes the earlier
 one-file-per-owner experiment; it does not mark the PB-06 manual demo complete.
 

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { io, type Socket } from 'socket.io-client';
 import { createRelayServer } from '../relay';
-import { MAX_DOCUMENT_BYTES, serverMessageSchema, type ServerMessage } from '@pairbridge/protocol';
+import { MAX_DOCUMENT_BYTES, defaultSharingRules, serverMessageSchema, type ServerMessage } from '@pairbridge/protocol';
 
 async function connect(url: string): Promise<Socket> {
 	const socket = io(url, { transports: ['websocket'], reconnection: false, autoConnect: false, timeout: 2000 });
@@ -26,16 +26,17 @@ function percentile(values: number[], p: number) { return Number([...values].sor
 async function runCase(bytes: number) {
 	const relay = createRelayServer(); const url = await relay.listen(0);
 	const host = await connect(url); const guest = await connect(url);
-	const send = async (socket: Socket, type: string, payload: object) => serverMessageSchema.parse(await socket.timeout(5000).emitWithAck('pairbridge:request', { protocolVersion: 1, requestId: randomUUID(), type, payload }));
+	const send = async (socket: Socket, type: string, payload: object) => serverMessageSchema.parse(await socket.timeout(5000).emitWithAck('pairbridge:request', { protocolVersion: 2, requestId: randomUUID(), type, payload }));
 	try {
 		const created = await send(host, 'session.create', { displayName: 'Synthetic owner' });
 		if (created.type !== 'session.created') { throw new Error('Session creation failed'); }
 		const pending = await send(guest, 'session.joinRequest', { inviteCode: created.payload.inviteCode, displayName: 'Synthetic viewer' });
 		if (pending.type !== 'session.joinPending') { throw new Error('Join failed'); }
 		await send(host, 'session.approve', pending.payload);
-		const snapshot = { sessionId: created.payload.sessionId, ownerId: created.payload.hostId, fileId: randomUUID(), generation: randomUUID(), revision: 1,
+		const snapshot = { sessionId: created.payload.sessionId, ownerId: created.payload.hostId, fileId: randomUUID(), scopeId: 'test_scope', generation: randomUUID(), revision: 1,
 			relativePath: 'synthetic.ts', languageId: 'typescript', content: '// synthetic representative TypeScript line\n'.repeat(Math.ceil(bytes / 42)).slice(0, bytes) };
 		if (snapshot.content.length !== bytes) { throw new Error('Fixture size mismatch'); }
+		await send(host, 'scope.set', { sessionId: snapshot.sessionId, scopeId: 'test_scope', rules: defaultSharingRules });
 		await send(host, 'file.share', snapshot);
 		await send(guest, 'file.open', { sessionId: snapshot.sessionId, ownerId: snapshot.ownerId, fileId: snapshot.fileId });
 		const before = process.memoryUsage(); const latencies: number[] = [];
@@ -50,7 +51,7 @@ async function runCase(bytes: number) {
 		const rejected = await send(host, 'document.snapshot', { ...snapshot, revision: 17, content: 'x'.repeat(MAX_DOCUMENT_BYTES + 1) });
 		if (rejected.type !== 'error' || rejected.payload.code !== 'INVALID_MESSAGE') { throw new Error('Over-limit snapshot was not rejected'); }
 		return { contentBytes: bytes, samples: latencies.length,
-			jsonMessageBytes: Buffer.byteLength(JSON.stringify({ protocolVersion: 1, requestId: randomUUID(), type: 'document.snapshot', payload: snapshot })),
+			jsonMessageBytes: Buffer.byteLength(JSON.stringify({ protocolVersion: 2, requestId: randomUUID(), type: 'document.snapshot', payload: snapshot })),
 			receiptAndAckMs: { p50: percentile(latencies, 0.5), p95: percentile(latencies, 0.95), max: Number(Math.max(...latencies).toFixed(3)) },
 			processMemoryDeltaBytes: { heapUsed: after.heapUsed - before.heapUsed, rss: after.rss - before.rss },
 			overLimit: 'INVALID_MESSAGE', converged: true };

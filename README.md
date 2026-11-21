@@ -1,5 +1,85 @@
 # PairBridge
 
+## Current work — PB-16 CI and regression checks
+
+Run **`pnpm run check`** for typecheck, strict lint, compile and all Node tests.
+Run **`pnpm run check:all`** to include the full native VS Code suite.
+Use **`pnpm run test:regression`** for the connected boundary/lifecycle/recovery
+and UX regression group. Native tests need a desktop or Xvfb.
+
+The local GitHub Actions workflow performs frozen installs and runs the same
+checks plus headless native tests. Current hosted results are available in
+[GitHub Actions](https://github.com/kashifaali/PairBridge/actions).
+See [PB-16 commands, coverage and verification evidence](docs/pb-16-ci-regressions.md).
+
+## PB-14 / PB-15 native session UX baseline
+
+Open the **PairBridge icon → Session** to manage session actions, participants,
+pending requests and your own sharing. **Shared Files** stays focused on the
+peer's read-only code. Click the status bar for the native **Manage Session** picker.
+States and errors include clear text and next steps; **Open Safe Diagnostics**
+shows bounded codes without source, paths or invites. **Clear Diagnostics** clears it.
+
+Run `pnpm run server`, choose **PB-03: Two Participants**, then F5. Restart both
+development windows to load the new Session view. See the
+[PB-14/15 design handoff, privacy policy and manual checks](docs/pb-14-15-native-ux.md).
+
+## PB-12 / PB-13 recovery and cleanup baseline
+
+An interrupted guest can use **PairBridge: Reconnect and Request Approval**.
+Fresh host approval is required before still-authorized open tabs fetch the
+latest full content and resume live updates. Own folder sharing needs review again.
+
+Hosts can use **PairBridge: Revoke Participant Access**. Revoke withdraws the
+guest's access and guest-owned sharing. Status now distinguishes disconnect,
+revocation, leave and end. Late replies/updates cannot restore withdrawn content.
+
+**Restart the relay and both F5 windows together.** Run `pnpm run server`, choose
+**PB-03: Two Participants**, then F5. Start/review, join/approve, and browse from
+the PairBridge sidebar in either window. Relay/host restart requires a new
+session and invite; copied text cannot be recalled.
+
+See the [PB-12/13 changes, focused tests and manual flow](docs/pb-12-13-recovery-cleanup.md).
+
+## PB-11 file lifecycle baseline
+
+Reviewed shared folders now refresh automatically for allowed create/delete events.
+Renaming a file or directory through the owner's VS Code maps open shared tabs to
+a fresh resource identity while preserving dirty text. Delete marks old content
+unavailable; recreate cannot reuse old revisions. Both sharing directions work.
+Moves outside the root or into excluded names withdraw access.
+
+**Restart the relay and both F5 windows together.** See the
+[PB-11 changes, tests, limitations and manual flow](docs/pb-11-file-lifecycle.md).
+Automatic tab retargeting uses VS Code rename events; external renames are handled
+as safe delete/create. A human Explorer/F5 walkthrough remains pending.
+
+
+## PB-09 / PB-10 baseline
+
+Open the **PairBridge activity-bar icon → Shared Files** to browse the other
+participant's reviewed folder. Expand directories to load metadata; click a file
+to fetch its current buffer into a native `[Shared]` read-only tab. Both approved
+participants can expose their own folder independently. Folder confirmation now
+explicitly authorizes read-only browsing of allowed saved files; individual Share
+commands remain optional shortcuts, including for untitled buffers.
+
+Unsaved source changes update open tabs. Selection/copy works. The tab/status show
+shared identity and Live/Unavailable state. Closing the final tab unsubscribes;
+reopening fetches current content. **Refresh Shared Files** reloads directory
+metadata; **Stop Sharing Folder** withdraws only your own reviewed exposure.
+
+**Restart the relay and both development windows together** to load the new v2
+messages. Run `pnpm run server`, choose **PB-03: Two Participants**, press F5,
+create/review a folder, join/approve, then open the PairBridge sidebar in either
+window. A guest reviews their own folder only when they want to expose it.
+
+The [PB-09/10 changes, flow, test evidence and F5 guide](docs/pb-09-10-shared-tree.md)
+records **178 passing automated cases**, including two independent native VS Code
+processes, plus an actual session/sidebar UI walkthrough and remaining platform checks.
+The earlier [PB-07/08 report](docs/pb-07-08-sharing-scope.md) documents the scope and
+privacy foundation; its selected-file-only restriction is superseded by PB-09/10.
+
 ## PB-01 — Native remote document experiment
 
 This is a **local, in-memory simulation**, with one synthetic participant-owned
@@ -116,7 +196,7 @@ any files automatically; PB-04 below adds explicitly selected files.
    two Extension Development Host windows (**three VS Code windows total**,
    including the original source workspace). The second participant uses a
    separate VS Code process. Run session commands in the two development windows.
-3. In one window: **PairBridge: Start Session**, enter a display name, then
+3. In one window: **PairBridge: Start Session**, choose/review/confirm your sharing folder, enter a display name, then
    **PairBridge: Copy Invite Code** (or use the notification button).
 4. In the other: **PairBridge: Join Session**, paste the invite and enter a name.
    The status should remain **Awaiting approval**.
@@ -141,6 +221,16 @@ file responsibilities, limitations and the pending manual UI checklist.
 If an older launch opened only one development window, stop debugging with
 **Shift+F5**, close the old development window, keep the relay terminal running,
 and launch **PB-03: Two Participants** again.
+
+The second participant starts with **No Folder Opened**. Both participants can
+open local folders, create/save their own files and share them; received shared
+documents remain read-only. On Linux, the second participant uses VS Code's
+in-window file/folder picker (`files.simpleDialog.enable`) in its temporary
+profile to avoid system-dialog failures. **File: Open Folder** accepts a folder
+path; **Ctrl+N**, type, then **Ctrl+S** accepts a full destination file path.
+This changes neither your normal VS Code settings nor file permissions. Before
+stopping debugging, save your files: the participant's temporary profile is
+removed when its process exits, so unsaved recovery data is not persistent.
 
 ## PB-04 — Actual selected-file sharing, both directions
 
@@ -171,8 +261,8 @@ typing now uses a bounded 300 ms coalescing window; old session/connection repli
 are discarded. Disconnect still requires an explicit rejoin and fresh approval.
 
 Sharing now checks a canonical allowed root and protected exclusions before each
-publish. `pairbridge.shareRoot` optionally sets an absolute root; otherwise use
-workspace folders, or the selected file parent when no workspace is open. `.git`,
+publish. `pairbridge.shareRoot` now suggests a picker location; an explicit folder review
+is required. The earlier workspace/parent fallback is superseded by PB-07/08. `.git`,
 `node_modules`, `.env`, `.env.*`, `*.pem` and `*.key` are excluded.
 `pairbridge.excludedNames` adds basename patterns (`*` wildcard). Untitled buffers
 remain explicitly shareable; this is not content-based secret detection.
@@ -183,9 +273,9 @@ Run `pnpm run test:policy` for filesystem policy tests and
 The [PB-05 findings and measured limits](docs/pb-05-experiments.md) explain the
 changes, E2/E3/E4 evidence, replay/revoke experiments, manual steps and limitations.
 
-If a development window has a dummy/unrelated workspace open, open the intended
-source folder before starting a session, or configure `pairbridge.shareRoot`.
-A selected file outside the current allowed workspace roots is now rejected.
+Choose the intended local project folder in the review, using Browse even when
+a development window has a dummy/unrelated workspace. Files outside the reviewed
+root are rejected. Changing sharing policy stops publishing until another review.
 
 ## Code review and phased manual testing
 

@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { MAX_SHARED_FILES_PER_OWNER, serverMessageSchema, type ClientMessage, type ErrorCode, type ServerMessage } from '@pairbridge/protocol';
+import { MAX_SHARED_FILES_PER_OWNER, defaultSharingRules, serverMessageSchema, type ClientMessage, type ErrorCode, type ServerMessage } from '@pairbridge/protocol';
 import { SessionManager } from '../sessionManager';
 
 function fixture() {
@@ -12,7 +12,7 @@ function fixture() {
 		manager.connect(connection, message => { serverMessageSchema.parse(message); inbox.get(connection)!.push(message); });
 	}
 	const send = (connection: string, type: ClientMessage['type'], payload: object) => {
-		const reply = manager.handle(connection, { protocolVersion: 1, requestId: randomUUID(), type, payload });
+		const reply = manager.handle(connection, { protocolVersion: 2, requestId: randomUUID(), type, payload });
 		serverMessageSchema.parse(reply);
 		return reply;
 	};
@@ -20,13 +20,21 @@ function fixture() {
 	assert.equal(created.type, 'session.created');
 	if (created.type !== 'session.created') { throw new Error('Expected created session'); }
 	const sessionId = created.payload.sessionId;
+	send('host', 'scope.set', { sessionId, scopeId: 'test_scope', rules: defaultSharingRules });
 	const join = (connection = 'guest') => {
 		const pending = send(connection, 'session.joinRequest', { inviteCode: created.payload.inviteCode, displayName: connection });
 		assert.equal(pending.type, 'session.joinPending');
 		if (pending.type !== 'session.joinPending') { throw new Error('Expected pending request'); }
 		return pending.payload.joinRequestId;
 	};
-	const approve = (joinRequestId: string) => send('host', 'session.approve', { sessionId, joinRequestId });
+	const approve = (joinRequestId: string) => {
+  const reply = send('host', 'session.approve', { sessionId, joinRequestId });
+  if (reply.type === 'session.approved') {
+   const connection = [...inbox].find(([, messages]) => messages.some(message => message.type === 'session.joined' && message.payload.participantId === reply.payload.participantId))?.[0];
+   if (connection) { send(connection, 'scope.set', { sessionId, scopeId: 'test_scope', rules: defaultSharingRules }); }
+  }
+  return reply;
+ };
 	return { manager, send, inbox, created, sessionId, join, approve };
 }
 function expectError(response: ServerMessage, code: ErrorCode): void {
@@ -80,7 +88,7 @@ test('invalid invites/sessions and role or participant spoofing fail', () => {
 	expectError(f.send('guest', 'file.open', { sessionId: 'not_a_session', ownerId: 'owner_1', fileId: 'file_1' }), 'SESSION_NOT_FOUND');
 	expectError(f.send('guest', 'session.approve', { sessionId: f.sessionId, joinRequestId: 'join_1', role: 'host' }), 'INVALID_MESSAGE');
 	expectError(f.send('guest', 'session.create', { displayName: 'Guest', participantId: f.created.payload.hostId }), 'INVALID_MESSAGE');
-	expectError(f.manager.handle('not_registered', { protocolVersion: 1, requestId: 'r', type: 'session.create', payload: { displayName: 'x' } }), 'NOT_AUTHORIZED');
+	expectError(f.manager.handle('not_registered', { protocolVersion: 2, requestId: 'r', type: 'session.create', payload: { displayName: 'x' } }), 'NOT_AUTHORIZED');
 	const own = f.send('outsider', 'session.create', { displayName: 'Other host' }); assert.equal(own.type, 'session.created');
 	expectError(f.send('outsider', 'session.end', { sessionId: f.sessionId }), 'NOT_AUTHORIZED');
 });
@@ -136,12 +144,12 @@ test('revocation stops future reads without granting host rights to the particip
 
 test('snapshots cannot spoof another owner even after membership approval', () => {
 	const f = fixture(); f.approve(f.join());
-	expectError(f.send('guest', 'document.snapshot', { sessionId: f.sessionId, ownerId: f.created.payload.hostId, fileId: 'f', generation: 'g', revision: 1,
+	expectError(f.send('guest', 'document.snapshot', { sessionId: f.sessionId, ownerId: f.created.payload.hostId, fileId: 'f', scopeId: 'test_scope', generation: 'g', revision: 1,
 		relativePath: 'demo.ts', languageId: 'typescript', content: 'secret' }), 'NOT_AUTHORIZED');
 });
 
 function snapshotFor(sessionId: string, ownerId: string, content = 'unsaved text') {
-	return { sessionId, ownerId, fileId: randomUUID(), generation: randomUUID(), revision: 1, relativePath: 'demo.ts', languageId: 'typescript', content };
+	return { sessionId, ownerId, fileId: randomUUID(), scopeId: 'test_scope', generation: randomUUID(), revision: 1, relativePath: 'demo.ts', languageId: 'typescript', content };
 }
 
 test('either participant explicitly shares one file; availability never contains source bytes', () => {

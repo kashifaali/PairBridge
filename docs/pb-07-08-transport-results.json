@@ -1,0 +1,74 @@
+{
+  "experiment": "PB-05 E4",
+  "node": "v20.20.0",
+  "platform": "linux",
+  "architecture": "x64",
+  "topology": "One Node process: relay plus two WebSocket clients on loopback; synthetic ASCII code; no TLS, WAN or editor rendering.",
+  "method": "15 sequential full snapshots per size. Includes receiver validation and sender acknowledgement. Memory is unforced-GC process delta, not per-file retained memory.",
+  "cases": [
+    {
+      "contentBytes": 1024,
+      "samples": 15,
+      "jsonMessageBytes": 1463,
+      "receiptAndAckMs": {
+        "p50": 0.76,
+        "p95": 2.529,
+        "max": 2.529
+      },
+      "processMemoryDeltaBytes": {
+        "heapUsed": 1308264,
+        "rss": 131072
+      },
+      "overLimit": "INVALID_MESSAGE",
+      "converged": true
+    },
+    {
+      "contentBytes": 16384,
+      "samples": 15,
+      "jsonMessageBytes": 17172,
+      "receiptAndAckMs": {
+        "p50": 0.833,
+        "p95": 1.209,
+        "max": 1.209
+      },
+      "processMemoryDeltaBytes": {
+        "heapUsed": 3545264,
+        "rss": 2621440
+      },
+      "overLimit": "INVALID_MESSAGE",
+      "converged": true
+    },
+    {
+      "contentBytes": 65536,
+      "samples": 15,
+      "jsonMessageBytes": 67441,
+      "receiptAndAckMs": {
+        "p50": 2.069,
+        "p95": 3.066,
+        "max": 3.066
+      },
+      "processMemoryDeltaBytes": {
+        "heapUsed": -4101048,
+        "rss": 6406144
+      },
+      "overLimit": "INVALID_MESSAGE",
+      "converged": true
+    },
+    {
+      "contentBytes": 262144,
+      "samples": 15,
+      "jsonMessageBytes": 268517,
+      "receiptAndAckMs": {
+        "p50": 7.682,
+        "p95": 22.131,
+        "max": 22.131
+      },
+      "processMemoryDeltaBytes": {
+        "heapUsed": -1410912,
+        "rss": 7438336
+      },
+      "overLimit": "INVALID_MESSAGE",
+      "converged": true
+    }
+  ]
+}

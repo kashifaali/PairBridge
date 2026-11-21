@@ -9,6 +9,7 @@
     "test": "pnpm run compile && node --test out/test/*.test.js"
   },
   "dependencies": {
-    "zod": "^4.0.0"
+    "zod": "^4.0.0",
+    "ignore": "7.0.14"
   }
 }

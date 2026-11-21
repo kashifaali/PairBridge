@@ -1,5 +1,7 @@
 # PB-02 — Scaffold inspection and shared protocol
 
+> Historical milestone snapshot. The [PB-07/08 guide](pb-07-08-sharing-scope.md) supersedes earlier implicit-root authorization, symlink policy, and protocol-v1 instructions.
+
 This records the PB-02 milestone. [PB-03](pb-03-sessions.md) adds the local session
 runtime and additional response events; statements about missing runtime below
 describe the PB-02 state, not the current project.

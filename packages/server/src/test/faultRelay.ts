@@ -10,6 +10,7 @@ export async function faultRelay() {
 	const manager = new SessionManager();
 	let lastConnectionId: string | undefined;
 	let dropSnapshots = false;
+ let nextReply: ((response: ServerMessage) => ServerMessage) | undefined;
 	let delayReads = false;
 	const held: Array<() => void> = [];
 	let whenHeld: (() => void) | undefined;
@@ -23,11 +24,11 @@ export async function faultRelay() {
 			}
 			socket.emit('pairbridge:message', message);
 		});
-		socket.on('pairbridge:request', (input: ClientMessage, ack: (response: ServerMessage) => void) => {
-			const response = manager.handle(socket.id, input);
-			if (delayReads && input.type === 'file.open') {
+		socket.on('pairbridge:request', async (input: ClientMessage, ack: (response: ServerMessage) => void) => {
+			const response = await manager.request(socket.id, input);
+			if (delayReads && (input.type === 'file.open' || input.type === 'sync.resync')) {
 				held.push(() => ack(response)); whenHeld?.(); whenHeld = undefined;
-			} else { ack(response); }
+			} else { const transform = nextReply; nextReply = undefined; ack(transform ? transform(response) : response); }
 		});
 		socket.on('disconnect', () => manager.disconnect(socket.id));
 	});
@@ -35,12 +36,14 @@ export async function faultRelay() {
 	const address = http.address(); if (!address || typeof address === 'string') { throw new Error('No port'); }
 	return {
 		url: `http://127.0.0.1:${address.port}`,
+		corruptNextReply(transform: (response: ServerMessage) => ServerMessage) { nextReply = transform; },
 		dropUpdates(value: boolean) { dropSnapshots = value; },
 		delayReads(value: boolean) { delayReads = value; },
 		waitForHeld(): Promise<void> { return held.length ? Promise.resolve() : new Promise(resolve => { whenHeld = resolve; }); },
 		releaseReads() { for (const release of held.splice(0)) { release(); } },
+		inject(message: ServerMessage) { io.emit('pairbridge:message', message); },
 		replayLastSnapshots() { for (const [id, message] of pushes) { io.sockets.sockets.get(id)?.emit('pairbridge:message', message); } },
-		replaySnapshot(payload: DocumentSnapshot['payload']) { for (const id of pushes.keys()) { io.sockets.sockets.get(id)?.emit('pairbridge:message', { protocolVersion: 1, requestId: 'replayed_update', type: 'document.snapshot', payload }); } },
+		replaySnapshot(payload: DocumentSnapshot['payload']) { for (const id of pushes.keys()) { io.sockets.sockets.get(id)?.emit('pairbridge:message', { protocolVersion: 2, requestId: 'replayed_update', type: 'document.snapshot', payload }); } },
 		interruptLastConnection() { if (lastConnectionId) { io.sockets.sockets.get(lastConnectionId)?.conn.close(); } },
 		interrupt() { for (const socket of io.sockets.sockets.values()) { socket.conn.close(); } },
 		async close(): Promise<void> { await new Promise<void>(resolve => io.close(() => resolve())); }

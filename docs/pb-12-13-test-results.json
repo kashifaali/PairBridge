@@ -1,0 +1,50 @@
+{
+  "steps": [
+    "PB-12",
+    "PB-13"
+  ],
+  "date": "2026-11-21",
+  "timezone": "Asia/Karachi",
+  "environment": {
+    "vscode": "1.147.0",
+    "platform": "Linux",
+    "nativeTopology": "isolated test profile; PB-09/10 and PB-11 use two separate VS Code processes"
+  },
+  "checks": {
+    "compile": "passed",
+    "typecheck": "passed",
+    "lint": {
+      "errors": 0,
+      "preExistingWarnings": 9,
+      "files": [
+        "src/test/pb11.test.ts",
+        "src/test/pb11Participant.ts"
+      ]
+    },
+    "diffCheck": "passed"
+  },
+  "focusedNode": {
+    "passed": 41,
+    "failed": 0,
+    "command": "node --test packages/server/out/test/pb1213.test.js packages/server/out/test/pb11.test.js packages/server/out/test/pb0910.test.js out/experiments/sessionActions.test.js"
+  },
+  "focusedNative": {
+    "passed": 29,
+    "failed": 0,
+    "grep": "PB-12/13|PB-12 on-demand|PB-03 extension session client|PB-05 E2/E3/E4|PB-11 native lifecycle|PB-09/PB-10 lazy tree",
+    "exitCode": 0
+  },
+  "fullSuiteRerun": false,
+  "pendingManual": [
+    "Human F5 walkthrough of new command pickers and status labels",
+    "Other operating systems"
+  ],
+  "limits": [
+    "Ephemeral relay: restart requires a new session/invite/review",
+    "Guest-only transport recovery requires fresh approval in the same running extension",
+    "Previously copied content cannot be recalled"
+  ],
+  "logNotes": [
+    "Native test logs include VS Code agent startup/shutdown and temporary watcher warnings; no claim of empty logs"
+  ]
+}

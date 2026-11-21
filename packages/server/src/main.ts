@@ -6,13 +6,13 @@ async function main(): Promise<void> {
 	const relay = createRelayServer();
 	const url = await relay.listen(port);
 	console.log(`PairBridge local relay listening at ${url}`);
-	console.log('Local prototype: approved participants can explicitly share selected files read-only.');
+	console.log('Local MVP: approved participants can browse independently reviewed folders read-only.');
 	const stop = () => { void relay.close().then(() => process.exit(0)); };
 	process.once('SIGINT', stop);
 	process.once('SIGTERM', stop);
 }
 
 void main().catch(error => {
-	console.error(error instanceof Error ? error.message : 'Relay could not start.');
+	console.error('[RELAY_START_FAILED] Relay could not start. Check the configured port and relay settings.');
 	process.exitCode = 1;
 });

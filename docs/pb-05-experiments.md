@@ -1,5 +1,7 @@
 # PB-05 — Sync, reconnect, access and snapshot experiments
 
+> Historical milestone snapshot. The [PB-07/08 guide](pb-07-08-sharing-scope.md) supersedes earlier implicit-root authorization, symlink policy, and protocol-v1 instructions.
+
 Source: [PB-05 task](https://app.notion.com/p/4174e873fb8c8117be0ce78f55c6e9b9)
 and [Validation — Experiments, QA & Private Pilot](https://app.notion.com/p/4174e873fb8c81e6a29cdae4fcb607f8).
 This completes the local E2/E3/E4 experiment slice and the fixes supported by it.

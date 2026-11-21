@@ -1,29 +1,50 @@
 import * as vscode from 'vscode';
+import { DiagnosticBuffer } from './diagnostics';
+import { SessionTree } from './sessionTree';
+import { actionLabels, sessionPresentation } from './sessionPresentation';
+import { SharedTree, SharedTreeNode } from './sharedTree';
+import { remoteEditorIdentity } from './remoteEditorIdentity';
 import { SessionClient } from './sessionClient';
 import { FileSharing } from './fileSharing';
 import { actionContext, availableSessionActions, sessionActions, type SessionAction } from './sessionActions';
+import { chooseAndReviewScope, startReviewedSession } from './sharingSetup';
 
 export function registerSessionCommands(context: vscode.ExtensionContext): void {
 	const client = new SessionClient();
-	const sharing = new FileSharing(client, message => { void vscode.window.showErrorMessage(message); });
+ const diagnostics = new DiagnosticBuffer();
+ const output = vscode.window.createOutputChannel('PairBridge · Safe Diagnostics');
+ const refreshDiagnostics = () => output.replace(diagnostics.render());
+ const report = (error: unknown, operation: 'session' | 'sharing' | 'browse' | 'connection' = 'session') => {
+  const failure = diagnostics.add(operation,error); refreshDiagnostics();
+  void vscode.window.showWarningMessage(`[${failure.code}] ${failure.message} ${failure.next}`, 'Open Diagnostics').then(choice => { if(choice) { output.show(true); } });
+ };
+ const pruneTimer = setInterval(refreshDiagnostics,60000);
+ context.subscriptions.push(output,{dispose:()=>{ clearInterval(pruneTimer); diagnostics.clear(); }});
+	const sharing = new FileSharing(client, message => report(message,'sharing'));
+	const tree = new SharedTree(client, sharing);
+	const view = vscode.window.createTreeView('pairbridge.sharedFiles', { treeDataProvider: tree, showCollapseAll: true });
 	const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
 	let busy = false;
+ let connecting = false;
+ let sessionTree: SessionTree | undefined;
 	const contexts = new Map<string, unknown>();
 	const allowed = () => {
 		const document = vscode.window.activeTextEditor?.document;
-		return availableSessionActions(client.state, { owned: sharing.ownedFiles.length, available: client.availableFiles.length,
-			pendingRequests: client.pendingRequests.length,
+		return availableSessionActions(client.state, { owned: sharing.ownedFiles.length, available: client.availableFiles.length + client.remoteScopes.length,
+			pendingRequests: client.pendingRequests.length, reconnectable: client.canReconnect, participant: !!client.approvedParticipant,
 			shareableEditor: !!document && !document.isClosed && ['file', 'untitled'].includes(document.uri.scheme) && !sharing.isSharing(document.uri),
 			remoteEditor: !!document && !!sharing.provider.fileFor(document.uri) });
 	};
 	const renderStatus = () => {
-		const label = { idle: 'No session', host: 'Host', pending: 'Awaiting approval', member: 'Joined' }[client.state.kind];
+		const label = sessionPresentation(client.state,connecting).title;
 		status.text = `$(plug) PairBridge: ${label}${client.pendingRequests.length ? ` (${client.pendingRequests.length} pending)` : ''}`;
-		status.tooltip = 'Use Share Current File or Share Files to share your own selected text read-only.';
-		status.command = 'pairbridge.sessionStatus';
+		status.tooltip = sessionPresentation(client.state,connecting).detail + '\nClick to manage your session.';
+		status.command = 'pairbridge.manageSession';
+  status.accessibilityInformation = {label:'PairBridge. '+label+'. Activate to manage session.'};
+  sessionTree?.refresh();
 		status.show();
 		const actions = allowed();
-		const values: Record<string, unknown> = { 'pairbridge.sessionState': client.state.kind, 'pairbridge.busy': busy };
+		const values: Record<string, unknown> = { 'pairbridge.sessionState': client.state.kind, 'pairbridge.busy': busy, 'pairbridge.hasSharingScope': !!sharing.reviewedScope };
 		for (const action of sessionActions) { values[actionContext(action)] = actions.has(action); }
 		for (const [key, value] of Object.entries(values)) {
 			if (contexts.get(key) !== value) { contexts.set(key, value); void vscode.commands.executeCommand('setContext', key, value); }
@@ -36,7 +57,7 @@ export function registerSessionCommands(context: vscode.ExtensionContext): void 
 		}
 		busy = true; renderStatus();
 		try { await action(); } catch (error) {
-			void vscode.window.showErrorMessage(error instanceof Error ? error.message : 'PairBridge action failed.');
+			report(error);
 		} finally { busy = false; renderStatus(); }
 	});
 	const displayName = () => vscode.window.showInputBox({
@@ -45,17 +66,23 @@ export function registerSessionCommands(context: vscode.ExtensionContext): void 
 	});
 	const connect = async () => {
 		if (client.state.kind !== 'idle') { throw new Error('Leave or end the current session before starting another.'); }
-		await client.connect(vscode.workspace.getConfiguration('pairbridge').get<string>('serverUrl', 'http://127.0.0.1:43123'));
+		connecting = true; renderStatus();
+  try { await client.connect(vscode.workspace.getConfiguration('pairbridge').get<string>('serverUrl', 'http://127.0.0.1:43123')); } finally { connecting=false; renderStatus(); }
+	};
+	const ensureScope = async () => {
+		if (sharing.reviewedScope) { return true; }
+		const scope = await chooseAndReviewScope(undefined, client.endpoint); if (!scope) { return false; }
+		await sharing.setScope(scope); return true;
 	};
 	client.on('state', renderStatus);
 	context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(renderStatus), sharing.onDidChangeShares(renderStatus));
-	client.on('disconnected', () => { void vscode.window.showWarningMessage('PairBridge connection closed. Session membership was cleared; start or join again.'); });
+	client.on('disconnected', () => { if(client.state.kind==='idle' && client.state.reason==='disconnected') { report({code:'CONNECTION_LOST'},'connection'); } });
 	client.on('message', message => {
 		if (message.type === 'session.approvalRequested') {
 			void vscode.window.showInformationMessage(`${message.payload.displayName} wants to join your PairBridge session.`, 'Review Requests')
 				.then(choice => { if (choice) { void vscode.commands.executeCommand('pairbridge.reviewJoinRequests'); } });
 		} else if (message.type === 'session.joined') {
-			void vscode.window.showInformationMessage('Joined PairBridge session. No files are shared automatically.');
+			void vscode.window.showInformationMessage('Joined PairBridge session. Browse reviewed shared folders in the PairBridge sidebar; file contents load when opened.');
 		} else if (message.type === 'session.rejected') {
 			void vscode.window.showInformationMessage('The host rejected your join request.');
 		} else if (message.type === 'session.ended') {
@@ -73,23 +100,43 @@ export function registerSessionCommands(context: vscode.ExtensionContext): void 
 		}
 	});
 	context.subscriptions.push(client, status, sharing,
+  command('pairbridge.reconnectSession', async () => {
+   connecting=true; renderStatus();
+   try { await client.reconnectAndRejoin(); } finally { connecting=false; renderStatus(); }
+   void vscode.window.showInformationMessage('Rejoin requested. Fresh host approval is required. Still-authorized open files resync after approval; your own folder must be reviewed again.');
+  }),
+  command('pairbridge.revokeParticipant', async () => {
+   const participant = client.approvedParticipant; if (!participant) { return; }
+   const choice = await vscode.window.showQuickPick(['Revoke access', 'Cancel'], { placeHolder: `Remove ${participant.displayName}? Reads and sharing stop in both directions. Previously copied text cannot be recalled.` });
+   if (choice !== 'Revoke access' || client.approvedParticipant?.participantId !== participant.participantId) { return; }
+   await client.revokeParticipant();
+   void vscode.window.showInformationMessage('Participant access revoked. They need a fresh join request and approval to return.');
+  }),
+		command('pairbridge.configureSharing', async () => {
+			const scope = await chooseAndReviewScope(undefined, client.endpoint);
+			if (!scope) { return; }
+			await sharing.setScope(scope);
+			void vscode.window.showInformationMessage('Sharing folder reviewed and exposed for read-only browsing in the PairBridge sidebar. Previous shares were cleared.');
+		}),
 		command('pairbridge.shareCurrentFile', async () => {
 			const document = vscode.window.activeTextEditor?.document;
 			if (!document) { throw new Error('Open the local text file you want to share first.'); }
+			if (!await ensureScope()) { return; }
 			await sharing.share(document);
 			void vscode.window.showInformationMessage('Selected file shared read-only. Unsaved changes will update live.');
 		}),
 		command('pairbridge.shareFiles', async () => {
+			if (!await ensureScope()) { return; }
 			const selected = await vscode.window.showOpenDialog({ title: 'Select your local files to share read-only', openLabel: 'Share Files',
 				canSelectFiles: true, canSelectFolders: false, canSelectMany: true,
-				defaultUri: vscode.window.activeTextEditor?.document.uri.scheme === 'file' ? vscode.window.activeTextEditor.document.uri : vscode.workspace.workspaceFolders?.[0]?.uri });
+				defaultUri: sharing.reviewedScope ? vscode.Uri.file(sharing.reviewedScope.root) : undefined });
 			if (!selected?.length) { return; }
 			let shared = 0; const failures: string[] = [];
 			for (const uri of selected) {
-				try { await sharing.share(await vscode.workspace.openTextDocument(uri)); shared++; }
-				catch (error) { failures.push(`${uri.path.split('/').pop()}: ${error instanceof Error ? error.message : 'Cannot share this file.'}`); }
+				try { await sharing.shareUri(uri); shared++; }
+				catch (error) { const failure=diagnostics.add('sharing',error); refreshDiagnostics(); failures.push(`[${failure.code}] ${failure.message} ${failure.next}`); }
 			}
-			if (failures.length) { void vscode.window.showWarningMessage(`${shared} selected file(s) shared. ${failures.join(' ')}`); }
+			if (failures.length) { void vscode.window.showWarningMessage(`${shared} selected file(s) shared; ${failures.length} could not be shared. ${failures[0]}`); }
 			else { void vscode.window.showInformationMessage(`${shared} selected file(s) shared read-only. Other shared files remain available.`); }
 		}),
 		command('pairbridge.resyncSharedFile', async () => {
@@ -106,16 +153,18 @@ export function registerSessionCommands(context: vscode.ExtensionContext): void 
 		}),
 		command('pairbridge.openSharedFile', async () => {
 			const files = client.availableFiles;
-			if (!files.length) { throw new Error('No participant file is currently shared. Join and wait for the owner to share a file.'); }
+			if (!files.length && client.remoteScopes.length) { await vscode.commands.executeCommand('pairbridge.sharedFiles.focus'); return; }
+			if (!files.length) { throw new Error('No shared folder or selected file is currently available. Ask the owner to review a folder.'); }
 			const selected = files.length === 1 ? { file: files[0] } : await vscode.window.showQuickPick(files.map(file => ({ label: file.relativePath, file })), { placeHolder: 'Select a shared file' });
 			if (selected) { await sharing.open(selected.file); }
 		}),
 		command('pairbridge.startSession', async () => {
+			const scope = await chooseAndReviewScope(); if (!scope) { return; }
 			const name = await displayName(); if (name === undefined) { return; }
-			await connect(); await client.start(name.trim());
+			await startReviewedSession(client, sharing, scope, name.trim(), connect);
 			if (client.state.kind !== 'host') { return; }
 			const inviteCode = client.state.inviteCode;
-			void vscode.window.showInformationMessage(`Session started. Invite code: ${inviteCode}`, 'Copy Invite Code')
+			void vscode.window.showInformationMessage('Session started. Copy the invite to share it privately.', 'Copy Invite Code')
 				.then(choice => { if (choice) { return vscode.env.clipboard.writeText(inviteCode); } return undefined; });
 		}),
 		command('pairbridge.joinSession', async () => {
@@ -131,15 +180,20 @@ export function registerSessionCommands(context: vscode.ExtensionContext): void 
 			if (!client.pendingRequests.length) { void vscode.window.showInformationMessage('No pending join requests.'); return; }
 			const selected = await vscode.window.showQuickPick(client.pendingRequests.map(request => ({ label: request.displayName, description: request.joinRequestId, request })), { placeHolder: 'Select a pending participant' });
 			if (!selected) { return; }
-			const action = await vscode.window.showQuickPick(['Approve', 'Reject'], { placeHolder: `Review ${selected.label}. Only explicitly shared files can be opened after approval.` });
+			const action = await vscode.window.showQuickPick(['Approve', 'Reject'], { placeHolder: `Review ${selected.label}. Your reviewed folder will be browsable read-only after approval.` });
 			if (!action) { return; }
 			await client.decide(selected.request.joinRequestId, action === 'Approve');
-			void vscode.window.showInformationMessage(action === 'Approve' ? 'Participant approved. No files are shared automatically.' : 'Join request rejected.');
+			void vscode.window.showInformationMessage(action === 'Approve' ? 'Participant approved. Reviewed folders are available read-only; content is fetched on demand.' : 'Join request rejected.');
 		}),
 		command('pairbridge.copyInviteCode', async () => {
 			if (client.state.kind !== 'host') { throw new Error('Only the session host has an invite code to copy.'); }
 			await vscode.env.clipboard.writeText(client.state.inviteCode);
 			void vscode.window.showInformationMessage('PairBridge invite code copied.');
+		}),
+		command('pairbridge.refreshInvite', async () => {
+			if (client.state.kind !== 'host') { throw new Error('Only the host can refresh an invite.'); }
+			await client.request({ protocolVersion: 2, requestId: 'refresh_' + Date.now(), type: 'session.refreshInvite', payload: { sessionId: client.state.sessionId } });
+			void vscode.window.showInformationMessage('New invite ready for 10 minutes. The previous invite no longer works. Use Copy Invite Code.');
 		}),
 		command('pairbridge.leaveSession', async () => {
 			if (client.state.kind !== 'member') { throw new Error('Only an approved participant can leave.'); }
@@ -151,12 +205,42 @@ export function registerSessionCommands(context: vscode.ExtensionContext): void 
 		}),
 		command('pairbridge.endSession', async () => {
 			if (client.state.kind !== 'host') { throw new Error('Only the session host can end the session.'); }
-			await client.leave(); void vscode.window.showInformationMessage('PairBridge session ended.');
+			const confirm=await vscode.window.showQuickPick(['End session for everyone','Cancel'],{title:'End PairBridge session',placeHolder:'All access and the invite will stop. Copied text cannot be recalled.'});
+   if(confirm!=='End session for everyone') { return; }
+   await client.leave(); void vscode.window.showInformationMessage('PairBridge session ended.');
 		}),
 		command('pairbridge.sessionStatus', async () => {
-			void vscode.window.showInformationMessage(client.state.kind === 'idle' ? 'PairBridge: no active session.'
-				: `PairBridge: ${client.state.kind === 'member' ? 'approved participant' : client.state.kind}. ${client.pendingRequests.length} pending requests. You share ${sharing.ownedFiles.length} file(s); the other participant shares ${client.availableFiles.length}. Files are available only when explicitly shared by their owner.`);
+			void vscode.window.showInformationMessage(client.state.kind === 'idle' ? `PairBridge: ${client.state.reason ?? 'no active session'}. ${client.canReconnect ? 'Use Reconnect and Request Approval. ' : ''}Sharing is stopped; old shared tabs are unavailable.`
+				: `PairBridge: ${client.state.kind === 'member' ? 'approved participant' : client.state.kind}. ${client.pendingRequests.length} pending requests. You share ${sharing.ownedFiles.length} file(s); the other participant shares ${client.availableFiles.length}. Reviewed folders are browsable read-only; selected files are optional shortcuts.`);
 		})
 	);
-	renderStatus();
+ const treeAction = (id: string, action: (node: SharedTreeNode) => Promise<unknown> | void) => vscode.commands.registerCommand(id, async (node: SharedTreeNode) => {
+  try { await action(node); } catch (error) { report(error,'browse'); }
+ });
+ context.subscriptions.push(tree, view, remoteEditorIdentity(client, sharing.provider),
+  treeAction('pairbridge.openTreeFile', node => tree.open(node)),
+  treeAction('pairbridge.loadMoreSharedFiles', node => { if (node instanceof SharedTreeNode) { return tree.load(node); } }),
+  treeAction('pairbridge.retrySharedDirectory', node => { if (node instanceof SharedTreeNode) { return tree.load(node, true); } }),
+  vscode.commands.registerCommand('pairbridge.refreshSharedFiles', () => tree.refresh()),
+  vscode.commands.registerCommand('pairbridge.browseSharedFiles', () => vscode.commands.executeCommand('pairbridge.sharedFiles.focus')),
+  vscode.commands.registerCommand('pairbridge.stopSharingFolder', async () => {
+   if (busy || !sharing.reviewedScope) { return; }
+   busy = true; renderStatus();
+   try { await sharing.clearScope(); void vscode.window.showInformationMessage('Stopped sharing your folder. Peer-owned shares remain available.'); }
+   catch (error) { report(error,'sharing'); }
+   finally { busy = false; renderStatus(); }
+  })
+ );
+ sessionTree = new SessionTree(client,sharing,allowed,()=>busy,()=>connecting);
+ const sessionView = vscode.window.createTreeView('pairbridge.session',{treeDataProvider:sessionTree});
+ sessionView.description = 'Read-only collaboration';
+ context.subscriptions.push(sessionTree,sessionView,
+  vscode.commands.registerCommand('pairbridge.manageSession',async()=>{
+   const selected=await vscode.window.showQuickPick([...allowed()].filter(action=>action!=='sessionStatus').map(action=>({label:actionLabels[action],action})),{title:'PairBridge · '+sessionPresentation(client.state).title,placeHolder:'Choose a session or sharing action'});
+   if(selected) { await vscode.commands.executeCommand('pairbridge.'+selected.action); }
+  }),
+  vscode.commands.registerCommand('pairbridge.showDiagnostics',()=>{refreshDiagnostics();output.show(true);}),
+  vscode.commands.registerCommand('pairbridge.clearDiagnostics',()=>{diagnostics.clear();refreshDiagnostics();})
+ );
+ renderStatus();
 }

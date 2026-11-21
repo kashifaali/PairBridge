@@ -1,26 +1,34 @@
 import { createServer } from 'node:http';
 import { Server } from 'socket.io';
 import { SessionManager } from './sessionManager';
+import { MAX_FRAME_BYTES, REQUESTS_PER_WINDOW, REQUEST_WINDOW_MS } from '@pairbridge/protocol';
 
 export function createRelayServer() {
 	const http = createServer((_request, response) => {
 		response.writeHead(200, { 'Content-Type': 'text/plain' });
 		response.end('PairBridge PB-03 local relay\n');
 	});
-	const io = new Server(http, { maxHttpBufferSize: 2 * 1024 * 1024, transports: ['websocket'] });
+	const io = new Server(http, { maxHttpBufferSize: MAX_FRAME_BYTES, transports: ['websocket'],
+		allowRequest: (request, callback) => callback(null, !request.headers.origin) });
 	const sessions = new SessionManager();
 	io.use((_socket, next) => {
 		next(io.sockets.sockets.size >= 200 ? new Error('Relay connection capacity reached.') : undefined);
 	});
 	io.on('connection', socket => {
-		sessions.connect(socket.id, message => socket.emit('pairbridge:message', message));
+		sessions.connect(socket.id, message => socket.emit('pairbridge:message', message), socket.handshake.address);
 		let windowStart = Date.now();
 		let requests = 0;
-		socket.on('pairbridge:request', (input: unknown, acknowledge: unknown) => {
+		socket.on('pairbridge:request', async (input: unknown, acknowledge: unknown) => {
+			if (Date.now() - windowStart >= REQUEST_WINDOW_MS) { windowStart = Date.now(); requests = 0; }
+			if (++requests > REQUESTS_PER_WINDOW) { socket.disconnect(true); return; }
 			if (typeof acknowledge !== 'function') { return; }
-			if (Date.now() - windowStart >= 5000) { windowStart = Date.now(); requests = 0; }
-			if (++requests > 50) { socket.disconnect(true); return; }
-			acknowledge(sessions.handle(socket.id, input));
+   try {
+    const response = await sessions.request(socket.id, input);
+    if (socket.connected) { acknowledge(response); }
+   } catch {
+    // An unexpected relay failure must not leave an unknown in-flight session.
+    socket.disconnect(true);
+   }
 		});
 		socket.on('disconnect', () => sessions.disconnect(socket.id));
 	});

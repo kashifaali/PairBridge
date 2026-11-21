@@ -1,0 +1,56 @@
+{
+  "steps": [
+    "PB-14",
+    "PB-15"
+  ],
+  "date": "2026-11-21",
+  "implementation": "native session tree, management picker, explicit states, safe bounded diagnostics",
+  "checks": {
+    "compile": "passed",
+    "typecheck": "passed",
+    "lintErrors": 0,
+    "preExistingLintWarnings": 9,
+    "diffCheck": "passed"
+  },
+  "focusedNode": {
+    "passed": 40,
+    "failed": 0,
+    "log": "/tmp/pb1415-node-final.log"
+  },
+  "native": {
+    "distinctPassingCases": 18,
+    "groupRun": {
+      "passed": 17,
+      "failed": 1,
+      "failure": "PB-09/10 clipboard copy",
+      "log": "/tmp/pb1415-native-release.log"
+    },
+    "correctedRegression": {
+      "passed": 1,
+      "failed": 0,
+      "log": "/tmp/pb1415-copy-check.log",
+      "change": "Copy before readonly rejection notifications; sentinel and clipboard propagation checks"
+    }
+  },
+  "totalDistinctPassingCases": 58,
+  "fullSuiteRun": false,
+  "pending": [
+    "Human narrow sidebar and theme review",
+    "Screen-reader and keyboard-only walkthrough",
+    "Editable Figma artifact; native handoff document provided",
+    "Cross-platform verification"
+  ],
+  "privacy": {
+    "maxEntries": 100,
+    "ttlMinutes": 30,
+    "metadata": [
+      "timestamp",
+      "allowlisted operation",
+      "allowlisted error code"
+    ],
+    "rawErrorsAndSourceLogged": false,
+    "automaticUpload": false,
+    "explicitDiagnosticFilesWritten": false,
+    "hostOutputRetention": "VS Code/OS may retain output independently"
+  }
+}

@@ -3,19 +3,22 @@ import { test } from 'node:test';
 import {
 	clientMessageSchema, serverMessageSchema, documentSnapshotSchema,
 	parseClientMessage, parseServerMessage, relativePathSchema,
-	MAX_DOCUMENT_BYTES, type ClientMessage, type ServerMessage
+	MAX_DOCUMENT_BYTES, defaultSharingRules, type ClientMessage, type ServerMessage
 } from '../index';
 
-const envelope = { protocolVersion: 1 as const, requestId: 'request_1' };
+const envelope = { protocolVersion: 2 as const, requestId: 'request_1' };
 const session = { sessionId: 'session_1' };
 const resource = { ...session, ownerId: 'participant_guest', fileId: 'file_1' };
 const decision = { ...session, joinRequestId: 'join_1' };
 const membership = { ...session, participantId: 'participant_guest', hostId: 'participant_host' };
 const snapshot = {
 	...envelope, type: 'document.snapshot' as const,
-	payload: { ...resource, generation: 'generation_1', revision: 1, relativePath: 'src/StatusBadge.tsx', languageId: 'typescriptreact', content: 'export const status = <span>Ready</span>;\n' }
+	payload: { ...resource, scopeId: 'test_scope', generation: 'generation_1', revision: 1, relativePath: 'src/StatusBadge.tsx', languageId: 'typescriptreact', content: 'export const status = <span>Ready</span>;\n' }
 };
 const clientSamples: ClientMessage[] = [
+ { ...envelope, type: 'scope.set', payload: { ...session, scopeId: 'test_scope', rules: defaultSharingRules } },
+ { ...envelope, type: 'scope.clear', payload: session },
+ { ...envelope, type: 'session.refreshInvite', payload: session },
 	{ ...envelope, type: 'file.share', payload: snapshot.payload },
 	{ ...envelope, type: 'file.unshare', payload: { ...resource, generation: 'generation_1' } },
 	{ ...envelope, type: 'session.create', payload: { displayName: 'Kashif' } },
@@ -33,7 +36,10 @@ const clientSamples: ClientMessage[] = [
 	snapshot
 ];
 const serverSamples: ServerMessage[] = [
-	{ ...envelope, type: 'file.available', payload: { ...resource, generation: 'generation_1', relativePath: 'src/demo.ts', languageId: 'typescript' } },
+ { ...envelope, type: 'scope.ready', payload: { ...session, ownerId: resource.ownerId, scopeId: 'test_scope' } },
+ { ...envelope, type: 'scope.cleared', payload: { ...session, ownerId: resource.ownerId } },
+ { ...envelope, type: 'session.inviteUpdated', payload: { ...session, inviteCode: 'new_invite' } },
+	{ ...envelope, type: 'file.available', payload: { ...resource, scopeId: 'test_scope', generation: 'generation_1', relativePath: 'src/demo.ts', languageId: 'typescript' } },
 	{ ...envelope, type: 'file.unshared', payload: { ...resource, generation: 'generation_1', reason: 'stopped' } },
 	{ ...envelope, type: 'file.unsubscribed', payload: resource },
 	{ ...envelope, type: 'sync.ack', payload: { ...resource, generation: 'generation_1', revision: 1 } },
@@ -83,7 +89,7 @@ test('invalid primitives, unknown types, wrong directions and versions are rejec
 	}
 	assert.equal(parseClientMessage({ ...envelope, type: 'session.created', payload: { ...membership, inviteCode: 'invite_1' } }).ok, false);
 	assert.equal(parseServerMessage({ ...envelope, type: 'session.create', payload: { displayName: 'Host' } }).ok, false);
-	assert.deepEqual(parseClientMessage({ ...{ ...envelope, type: 'session.create', payload: { displayName: 'Host' } }, protocolVersion: 2 }), {
+	assert.deepEqual(parseClientMessage({ ...{ ...envelope, type: 'session.create', payload: { displayName: 'Host' } }, protocolVersion: 3 }), {
 		ok: false, error: { code: 'UNSUPPORTED_PROTOCOL_VERSION', message: 'Unsupported PairBridge protocol version.' }
 	});
 	assert.equal(parseClientMessage({ ...{ ...envelope, type: 'session.create', payload: { displayName: 'Host' } }, protocolVersion: '1' }).ok, false);
@@ -92,7 +98,7 @@ test('invalid primitives, unknown types, wrong directions and versions are rejec
 test('safe errors never include the input contents or validation diagnostics', () => {
 	const secret = 'private source content';
 	const result = parseClientMessage({ ...{ ...envelope, type: 'session.create', payload: { displayName: 'Host' } }, payload: { displayName: secret, role: 'host' } });
-	assert.deepEqual(result, { ok: false, error: { code: 'INVALID_MESSAGE', message: 'Message does not match PairBridge protocol v1.' } });
+	assert.deepEqual(result, { ok: false, error: { code: 'INVALID_MESSAGE', message: 'Message does not match PairBridge protocol v2.' } });
 	assert.equal(JSON.stringify(result).includes(secret), false);
 	assert.equal(parseServerMessage({ ...envelope, type: 'error', payload: { code: 'WHATEVER', message: 'x' } }).ok, false);
 });

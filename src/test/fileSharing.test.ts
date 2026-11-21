@@ -8,6 +8,8 @@ import { createRelayServer } from '@pairbridge/server';
 import { MAX_DOCUMENT_BYTES, type ServerMessage, type SharedFile } from '@pairbridge/protocol';
 import { SessionClient } from '../sessionClient';
 import { FileSharing } from '../fileSharing';
+import { reviewRoot } from '../sharingPolicy';
+import { defaultSharingRules } from '@pairbridge/protocol';
 import { SharedDocumentProvider, sharedUri } from '../sharedDocumentProvider';
 
 function fileEvent(client: SessionClient, type: ServerMessage['type']): Promise<ServerMessage> {
@@ -38,7 +40,7 @@ function approvedState(client: SessionClient) {
 }
 function resource(file: SharedFile) { return { sessionId: file.sessionId, ownerId: file.ownerId, fileId: file.fileId }; }
 async function publish(client: SessionClient, file: SharedFile, revision: number, content: string, share = false) {
-	return client.request({ protocolVersion: 1, requestId: randomUUID(), type: share ? 'file.share' : 'document.snapshot', payload: { ...file, revision, content } });
+	return client.request({ protocolVersion: 2, requestId: randomUUID(), type: share ? 'file.share' : 'document.snapshot', payload: { ...file, revision, content } });
 }
 
 suite('PB-04 selected-file sharing', function () {
@@ -56,6 +58,7 @@ suite('PB-04 selected-file sharing', function () {
 		const prompt = messageEvent(host, 'session.approvalRequested'); await guest.join(state.inviteCode, 'Guest'); await prompt;
 		const joined = messageEvent(guest, 'session.joined'); await host.decide(host.pendingRequests[0].joinRequestId, true); await joined;
 		folder = await mkdtemp(join(tmpdir(), 'pairbridge-pb04-'));
+  for (const client of [host, guest]) { await client.request({ protocolVersion: 2, requestId: randomUUID(), type: 'scope.set', payload: { sessionId: approvedState(client).sessionId, scopeId: 'test_scope', rules: defaultSharingRules } }); }
 	});
 	teardown(async () => {
 		if (sharing) { await sharing.stop().catch(() => {}); }
@@ -73,7 +76,7 @@ suite('PB-04 selected-file sharing', function () {
 		test(`${direction}: captures initial unsaved local buffer and reflects subsequent typing`, async () => {
 			const owner = direction === 'host-to-guest' ? host : guest;
 			const viewer = owner === host ? guest : host;
-			sharing = new FileSharing(owner, message => { throw new Error(message); });
+			sharing = new FileSharing(owner, message => { throw new Error(message); }); await sharing.setScope((await reviewRoot(folder)).scope);
 			const path = join(folder, 'source.ts'); await writeFile(path, '// saved\n');
 			const document = await vscode.workspace.openTextDocument(vscode.Uri.file(path));
 			const editor = await vscode.window.showTextDocument(document);
@@ -81,7 +84,7 @@ suite('PB-04 selected-file sharing', function () {
 			assert.equal(document.isDirty, true);
 			const available = fileEvent(viewer, 'file.available'); await sharing.share(document); await available;
 			const file = viewer.availableFiles[0]; assert.ok(file);
-			const initial = await viewer.request({ protocolVersion: 1, requestId: randomUUID(), type: 'file.open', payload: resource(file) });
+			const initial = await viewer.request({ protocolVersion: 2, requestId: randomUUID(), type: 'file.open', payload: resource(file) });
 			assert.equal(initial.type, 'document.snapshot'); if (initial.type === 'document.snapshot') { assert.equal(initial.payload.content, document.getText()); }
 			assert.equal(await readFile(path, 'utf8'), '// saved\n');
 			const update = fileEvent(viewer, 'document.snapshot');
@@ -94,9 +97,9 @@ suite('PB-04 selected-file sharing', function () {
 	}
 
 	test('remote content opens natively, blocks typing, updates the same tab, reopens latest and stops cleanly', async () => {
-		sharing = new FileSharing(guest);
+		sharing = new FileSharing(guest); await sharing.setScope((await reviewRoot(folder)).scope);
 		const state = approvedState(host);
-		const file: SharedFile = { sessionId: state.sessionId, ownerId: state.participantId, fileId: randomUUID(), generation: randomUUID(), relativePath: 'StatusBadge.tsx', languageId: 'typescriptreact' };
+		const file: SharedFile = { sessionId: state.sessionId, ownerId: state.participantId, fileId: randomUUID(), scopeId: 'test_scope', generation: randomUUID(), relativePath: 'StatusBadge.tsx', languageId: 'typescriptreact' };
 		const available = fileEvent(guest, 'file.available'); await publish(host, file, 1, 'export const Badge = <span>One</span>;\n', true); await available;
 		const local = await vscode.workspace.openTextDocument({ language: 'typescript' });
 		const localEditor = await vscode.window.showTextDocument(local, { viewColumn: vscode.ViewColumn.One });
@@ -112,15 +115,15 @@ suite('PB-04 selected-file sharing', function () {
 		await vscode.window.showTextDocument(document); await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
 		await publish(host, file, 4, 'export const Badge = <span>Four</span>;\n');
 		const reopened = await sharing.open(file); await textIs(reopened.document, 'export const Badge = <span>Four</span>;\n');
-		const ended = fileEvent(guest, 'file.unshared'); await host.request({ protocolVersion: 1, requestId: randomUUID(), type: 'file.unshare', payload: { ...resource(file), generation: file.generation } }); await ended;
+		const ended = fileEvent(guest, 'file.unshared'); await host.request({ protocolVersion: 2, requestId: randomUUID(), type: 'file.unshare', payload: { ...resource(file), generation: file.generation } }); await ended;
 		await textIs(reopened.document, '// PairBridge: this shared file is no longer available.\n');
 		assert.equal(reopened.document.isDirty, false); assert.equal(guest.availableFiles.length, 0);
 	});
 
 	test('reopening a cached URI through the native editor restores the latest snapshot and subscription', async () => {
-		sharing = new FileSharing(guest);
+		sharing = new FileSharing(guest); await sharing.setScope((await reviewRoot(folder)).scope);
 		const state = approvedState(host);
-		const file: SharedFile = { sessionId: state.sessionId, ownerId: state.participantId, fileId: randomUUID(), generation: randomUUID(), relativePath: 'reopen.ts', languageId: 'typescript' };
+		const file: SharedFile = { sessionId: state.sessionId, ownerId: state.participantId, fileId: randomUUID(), scopeId: 'test_scope', generation: randomUUID(), relativePath: 'reopen.ts', languageId: 'typescript' };
 		const available = fileEvent(guest, 'file.available'); await publish(host, file, 1, 'const revision = 1;\n', true); await available;
 		const editor = await sharing.open(file);
 		await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
@@ -134,7 +137,7 @@ suite('PB-04 selected-file sharing', function () {
 	});
 
 	test('disposing during share startup cannot advertise a file after disposal', async () => {
-		sharing = new FileSharing(host);
+		sharing = new FileSharing(host); await sharing.setScope((await reviewRoot(folder)).scope);
 		const document = await vscode.workspace.openTextDocument({ content: '// synthetic', language: 'typescript' });
 		const pending = sharing.share(document);
 		sharing.dispose();
@@ -143,9 +146,9 @@ suite('PB-04 selected-file sharing', function () {
 	});
 
 	test('a language unavailable in the viewer falls back to readable plain text and keeps updating', async () => {
-		sharing = new FileSharing(guest);
+		sharing = new FileSharing(guest); await sharing.setScope((await reviewRoot(folder)).scope);
 		const state = approvedState(host);
-		const file: SharedFile = { sessionId: state.sessionId, ownerId: state.participantId, fileId: randomUUID(), generation: randomUUID(), relativePath: 'custom.demo', languageId: 'pairbridge-uninstalled-language' };
+		const file: SharedFile = { sessionId: state.sessionId, ownerId: state.participantId, fileId: randomUUID(), scopeId: 'test_scope', generation: randomUUID(), relativePath: 'custom.demo', languageId: 'pairbridge-uninstalled-language' };
 		const available = fileEvent(guest, 'file.available'); await publish(host, file, 1, 'synthetic custom language', true); await available;
 		const editor = await sharing.open(file);
 		assert.equal(editor.document.languageId, 'plaintext');
@@ -154,14 +157,14 @@ suite('PB-04 selected-file sharing', function () {
 	});
 
 	test('simultaneous sharing keeps each owner independent when one stops', async () => {
-		sharing = new FileSharing(host);
+		sharing = new FileSharing(host); await sharing.setScope((await reviewRoot(folder)).scope);
 		const document = await vscode.workspace.openTextDocument({ content: '// host initial\n', language: 'typescript' });
 		const source = await vscode.window.showTextDocument(document);
 		let available = fileEvent(guest, 'file.available'); await sharing.share(document); await available;
 		const hostFile = guest.availableFiles[0];
-		await guest.request({ protocolVersion: 1, requestId: randomUUID(), type: 'file.open', payload: resource(hostFile) });
+		await guest.request({ protocolVersion: 2, requestId: randomUUID(), type: 'file.open', payload: resource(hostFile) });
 		const state = approvedState(guest);
-		const guestFile: SharedFile = { sessionId: state.sessionId, ownerId: state.participantId, fileId: randomUUID(), generation: randomUUID(), relativePath: 'guest.ts', languageId: 'typescript' };
+		const guestFile: SharedFile = { sessionId: state.sessionId, ownerId: state.participantId, fileId: randomUUID(), scopeId: 'test_scope', generation: randomUUID(), relativePath: 'guest.ts', languageId: 'typescript' };
 		available = fileEvent(host, 'file.available'); await publish(guest, guestFile, 1, '// guest initial\n', true); await available;
 		const remote = await sharing.open(guestFile);
 		const changed = fileEvent(guest, 'document.snapshot');
@@ -174,7 +177,7 @@ suite('PB-04 selected-file sharing', function () {
 	});
 
 	test('disposing an active owner withdraws its file while the session remains connected', async () => {
-		sharing = new FileSharing(host);
+		sharing = new FileSharing(host); await sharing.setScope((await reviewRoot(folder)).scope);
 		const document = await vscode.workspace.openTextDocument({ content: '// disposable share', language: 'typescript' });
 		const available = fileEvent(guest, 'file.available'); await sharing.share(document); await available;
 		const removed = fileEvent(guest, 'file.unshared'); sharing.dispose(); await removed;
@@ -184,7 +187,7 @@ suite('PB-04 selected-file sharing', function () {
 
 	test('oversized/binary text is denied and crossing the live UTF-8 limit stops sharing', async () => {
 		const reported: string[] = [];
-		sharing = new FileSharing(host, message => reported.push(message));
+		sharing = new FileSharing(host, message => reported.push(message)); await sharing.setScope((await reviewRoot(folder)).scope);
 		for (const content of ['x'.repeat(MAX_DOCUMENT_BYTES + 1), 'binary\0content']) {
 			await assert.rejects(sharing.share(await vscode.workspace.openTextDocument({ content })), /256 KiB|Binary/);
 		}
@@ -201,7 +204,7 @@ suite('PB-04 selected-file sharing', function () {
 	test('provider ignores stale/equal snapshots and unknown lifecycle generations', () => {
 		const provider = new SharedDocumentProvider();
 		const state = approvedState(host);
-		const file: SharedFile = { sessionId: state.sessionId, ownerId: state.participantId, fileId: 'f', generation: 'g', relativePath: 'demo.ts', languageId: 'typescript' };
+		const file: SharedFile = { sessionId: state.sessionId, ownerId: state.participantId, fileId: 'f', scopeId: 'test_scope', generation: 'g', relativePath: 'demo.ts', languageId: 'typescript' };
 		const uri = provider.expect(file);
 		assert.equal(provider.apply({ ...file, revision: 5, content: 'new' }), true);
 		assert.equal(provider.apply({ ...file, revision: 4, content: 'old' }), false);
@@ -215,7 +218,7 @@ suite('PB-04 selected-file sharing', function () {
 	for (const direction of ['host-to-guest', 'guest-to-host']) {
 		test(`${direction}: three local buffers stay shared, update independently and stop individually`, async () => {
 			const owner = direction === 'host-to-guest' ? host : guest; const viewer = owner === host ? guest : host;
-			sharing = new FileSharing(owner);
+			sharing = new FileSharing(owner); await sharing.setScope((await reviewRoot(folder)).scope);
 			const documents: vscode.TextDocument[] = [];
 			for (let i = 0; i < 3; i++) {
 				const document = await vscode.workspace.openTextDocument({ content: `// ${direction} file ${i}\n`, language: 'typescript' });
@@ -230,7 +233,7 @@ suite('PB-04 selected-file sharing', function () {
 			const files = [...viewer.availableFiles];
 			assert.equal(new Set(files.map(file => file.relativePath)).size, 3, 'Untitled buffers must have distinct names');
 			for (let i = 0; i < 3; i++) {
-				const opened = await viewer.request({ protocolVersion: 1, requestId: randomUUID(), type: 'file.open', payload: resource(files[i]) });
+				const opened = await viewer.request({ protocolVersion: 2, requestId: randomUUID(), type: 'file.open', payload: resource(files[i]) });
 				assert.ok(opened.type === 'document.snapshot' && opened.payload.content === documents[i].getText());
 			}
 			for (let i = 0; i < 3; i++) {
@@ -248,9 +251,9 @@ suite('PB-04 selected-file sharing', function () {
 	}
 
 	test('viewer keeps three native tabs, chooses its own focus, and loses only an explicitly stopped file', async () => {
-		sharing = new FileSharing(guest); const state = approvedState(host);
+		sharing = new FileSharing(guest); await sharing.setScope((await reviewRoot(folder)).scope); const state = approvedState(host);
 		const files: SharedFile[] = Array.from({ length: 3 }, (_, i) => ({ sessionId: state.sessionId, ownerId: state.participantId,
-			fileId: randomUUID(), generation: randomUUID(), relativePath: `source-${i}.ts`, languageId: 'typescript' }));
+			fileId: randomUUID(), scopeId: 'test_scope', generation: randomUUID(), relativePath: `source-${i}.ts`, languageId: 'typescript' }));
 		for (let i = 0; i < 3; i++) { const available = fileEvent(guest, 'file.available'); await publish(host, files[i], 1, `// source ${i}\n`, true); await available; }
 		const local = await vscode.workspace.openTextDocument({ content: '// local editable', language: 'typescript' });
 		await vscode.window.showTextDocument(local, { viewColumn: vscode.ViewColumn.One });
@@ -266,7 +269,7 @@ suite('PB-04 selected-file sharing', function () {
 		assert.equal(vscode.window.activeTextEditor?.document, selected);
 		const unchanged = selected.getText(); await vscode.commands.executeCommand('type', { text: 'blocked' }); assert.equal(selected.getText(), unchanged);
 		const removed = fileEvent(guest, 'file.unshared');
-		await host.request({ protocolVersion: 1, requestId: randomUUID(), type: 'file.unshare', payload: { ...resource(files[1]), generation: files[1].generation } }); await removed;
+		await host.request({ protocolVersion: 2, requestId: randomUUID(), type: 'file.unshare', payload: { ...resource(files[1]), generation: files[1].generation } }); await removed;
 		await textIs(editors[1].document, '// PairBridge: this shared file is no longer available.\n');
 		assert.equal(guest.availableFiles.length, 2);
 		await publish(host, files[2], 2, '// third still live\n'); await textIs(editors[2].document, '// third still live\n');
@@ -276,12 +279,12 @@ suite('PB-04 selected-file sharing', function () {
 	});
 
 	test('a failing live file stops alone and pending edits to other files converge', async () => {
-		sharing = new FileSharing(guest);
+		sharing = new FileSharing(guest); await sharing.setScope((await reviewRoot(folder)).scope);
 		const good = await vscode.workspace.openTextDocument({ content: '// safe\n', language: 'typescript' });
 		const oversized = await vscode.workspace.openTextDocument({ content: 'x'.repeat(MAX_DOCUMENT_BYTES - 1) });
 		for (const document of [good, oversized]) { const available = fileEvent(host, 'file.available'); await sharing.share(document); await available; }
 		const goodFile = host.availableFiles[0];
-		await host.request({ protocolVersion: 1, requestId: randomUUID(), type: 'file.open', payload: resource(goodFile) });
+		await host.request({ protocolVersion: 2, requestId: randomUUID(), type: 'file.open', payload: resource(goodFile) });
 		const removed = fileEvent(host, 'file.unshared');
 		const badEditor = await vscode.window.showTextDocument(oversized); await badEditor.edit(edit => edit.insert(new vscode.Position(0, 0), 'XX'));
 		const goodEditor = await vscode.window.showTextDocument(good);
@@ -292,14 +295,14 @@ suite('PB-04 selected-file sharing', function () {
 	});
 
 	test('continuous edits to one file do not starve other dirty files in the shared publish queue', async () => {
-		sharing = new FileSharing(host);
+		sharing = new FileSharing(host); await sharing.setScope((await reviewRoot(folder)).scope);
 		const documents: vscode.TextDocument[] = [];
 		for (let i = 0; i < 3; i++) {
 			const document = await vscode.workspace.openTextDocument({ content: `// queue ${i}\n`, language: 'typescript' }); documents.push(document);
 			const available = fileEvent(guest, 'file.available'); await sharing.share(document); await available;
 		}
 		const files = [...guest.availableFiles];
-		for (const file of files) { await guest.request({ protocolVersion: 1, requestId: randomUUID(), type: 'file.open', payload: resource(file) }); }
+		for (const file of files) { await guest.request({ protocolVersion: 2, requestId: randomUUID(), type: 'file.open', payload: resource(file) }); }
 		const received = new Map<string, string>(); const duringTyping = new Set<string>(); let typing = true;
 		const receive = (message: ServerMessage) => {
 			if (message.type === 'document.snapshot') { received.set(message.payload.fileId, message.payload.content); if (typing) { duringTyping.add(message.payload.fileId); } }

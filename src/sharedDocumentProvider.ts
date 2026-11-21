@@ -4,13 +4,13 @@ import type { DocumentSnapshot, SharedFile } from '@pairbridge/protocol';
 type Snapshot = DocumentSnapshot['payload'];
 export const sharedScheme = 'pairbridge-shared';
 export function sharedUri(file: SharedFile): vscode.Uri {
-	return vscode.Uri.from({ scheme: sharedScheme, path: `/${file.sessionId}/${file.ownerId}/${file.fileId}/${file.generation}/${file.relativePath.split('/').pop()}` });
+	return vscode.Uri.from({ scheme: sharedScheme, path: `/${file.sessionId}/${file.ownerId}/${file.scopeId}/${file.fileId}/${file.generation}/[Shared] ${file.relativePath.split('/').pop()}` });
 }
 
 export class SharedDocumentProvider implements vscode.TextDocumentContentProvider, vscode.Disposable {
 	private readonly changes = new vscode.EventEmitter<vscode.Uri>();
 	readonly onDidChange = this.changes.event;
-	private readonly files = new Map<string, { file: SharedFile; snapshot?: Snapshot }>();
+	private readonly files = new Map<string, { file: SharedFile; snapshot?: Snapshot; revision?: number }>();
 
 	expect(file: SharedFile): vscode.Uri {
 		const uri = sharedUri(file);
@@ -22,12 +22,20 @@ export class SharedDocumentProvider implements vscode.TextDocumentContentProvide
 		const uri = sharedUri(snapshot);
 		const entry = this.files.get(uri.toString());
 		if (!entry || entry.file.relativePath !== snapshot.relativePath || entry.file.languageId !== snapshot.languageId
-			|| (entry.snapshot && snapshot.revision <= entry.snapshot.revision)) { return false; }
-		entry.snapshot = snapshot;
+			|| (entry.revision !== undefined && (snapshot.revision < entry.revision || (snapshot.revision === entry.revision && !!entry.snapshot)))) { return false; }
+		entry.snapshot = snapshot; entry.revision = snapshot.revision;
 		this.changes.fire(uri);
 		return true;
 	}
 
+ suspend(uri: vscode.Uri): void {
+  const entry = this.files.get(uri.toString());
+  if (entry) { entry.snapshot = undefined; this.changes.fire(uri); }
+ }
+ isLive(uri: vscode.Uri): boolean { return !!this.files.get(uri.toString())?.snapshot; }
+ invalidateScope(ownerId: string, scopeId: string): void {
+  for (const entry of [...this.files.values()]) { if (entry.file.ownerId === ownerId && entry.file.scopeId === scopeId) { this.invalidate(entry.file); } }
+ }
 	refresh(uri: vscode.Uri): void { if (this.files.has(uri.toString())) { this.changes.fire(uri); } }
 
 	fileFor(uri: vscode.Uri): SharedFile | undefined { return this.files.get(uri.toString())?.file; }

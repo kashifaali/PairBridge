@@ -1,9 +1,11 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { io, type Socket } from 'socket.io-client';
-import { parseServerMessage, sharedFileKey, type ClientMessage, type ServerMessage, type ErrorCode, type SharedFile } from '@pairbridge/protocol';
+import { matchesReply } from './responseValidation';
+import { parseServerMessage, sharedFileKey, type ClientMessage, type ServerMessage, type ErrorCode, type SharedFile, type SharedScope } from '@pairbridge/protocol';
 
-export type SessionState = { kind: 'idle' }
+export type TerminalReason = 'disconnected' | 'revoked' | 'left' | 'ended' | 'rejected';
+export type SessionState = { kind: 'idle'; reason?: TerminalReason }
 	| { kind: 'pending'; sessionId: string; joinRequestId: string }
 	| { kind: 'host'; sessionId: string; participantId: string; inviteCode: string }
 	| { kind: 'member'; sessionId: string; participantId: string; hostId: string };
@@ -22,8 +24,38 @@ export class SessionClient extends EventEmitter<{
 }> {
 	private socket?: Socket;
 	private serverUrl?: string;
+	get endpoint(): string | undefined { return this.serverUrl; }
 	private scopeEpoch = 0;
+ get connectionEpoch(): number { return this.scopeEpoch; }
+ private joinCorrelation?: string;
+ private applicant?: { inviteCode: string; displayName: string };
+ private recovery?: { endpoint: string; sessionId: string; inviteCode: string; displayName: string };
+ private recovering?: string;
+ get canReconnect(): boolean { return this.state.kind === 'idle' && !!this.recovery; }
+ get recoveringSessionId(): string | undefined { return this.recovering; }
+ private participant?: { participantId: string; displayName: string };
+ get approvedParticipant(): { participantId: string; displayName: string } | undefined { return this.participant; }
+ async reconnectAndRejoin(): Promise<void> {
+  const recovery = this.recovery;
+  if (!this.canReconnect || !recovery) { throw new Error('No interrupted participant session to recover. Start or join a session.'); }
+  await this.connect(recovery.endpoint);
+  this.recovering = recovery.sessionId;
+  try {
+   await this.request({ protocolVersion: 2, requestId: randomUUID(), type: 'session.joinRequest', payload: { inviteCode: recovery.inviteCode, displayName: recovery.displayName } });
+  } catch (error) {
+   this.recovering = undefined;
+   if (error instanceof SessionRequestError && error.code === 'SESSION_NOT_FOUND') { this.recovery = undefined; }
+   this.emit('state', this.state); throw error;
+  }
+ }
+ async revokeParticipant(): Promise<void> {
+  const state = this.state; const participant = this.participant;
+  if (state.kind !== 'host' || !participant) { throw new Error('No approved participant to revoke.'); }
+  await this.request({ protocolVersion: 2, requestId: randomUUID(), type: 'session.revoke', payload: { sessionId: state.sessionId, participantId: participant.participantId } });
+ }
 	private currentState: SessionState = { kind: 'idle' };
+	private readonly scopes = new Map<string, SharedScope>();
+	get remoteScopes(): SharedScope[] { return [...this.scopes.values()]; }
 	private readonly files = new Map<string, SharedFile>();
 	get availableFiles(): SharedFile[] { return [...this.files.values()]; }
 	private readonly pending = new Map<string, ApprovalRequest>();
@@ -36,6 +68,7 @@ export class SessionClient extends EventEmitter<{
 			|| endpoint.pathname !== '/' || endpoint.search || endpoint.hash) {
 			throw new Error('PairBridge server URL must be an HTTP(S) origin, for example http://127.0.0.1:43123.');
 		}
+		if (endpoint.protocol === 'http:' && !['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)) { throw new Error('Use HTTPS/WSS for a non-loopback PairBridge relay.'); }
 		if (this.socket?.connected && this.serverUrl === endpoint.origin) { return; }
 		if (this.state.kind !== 'idle') { throw new Error('Leave or end the current session before changing the relay.'); }
 		this.socket?.removeAllListeners();
@@ -52,7 +85,11 @@ export class SessionClient extends EventEmitter<{
 			this.emit('message', parsed.value);
 		});
 		socket.on('disconnect', reason => {
-			this.setState({ kind: 'idle' });
+   if (this.socket !== socket) { return; }
+   const state = this.state;
+   if (state.kind === 'member' && this.applicant && this.serverUrl) { this.recovery = { endpoint: this.serverUrl, sessionId: state.sessionId, ...this.applicant }; }
+   // Keep an explicit leave/revoke/end reason if transport closes afterwards.
+   if (state.kind !== 'idle') { this.setState({ kind: 'idle', reason: 'disconnected' }); }
 			this.emit('state', this.state);
 			this.emit('disconnected', reason);
 		});
@@ -84,7 +121,7 @@ export class SessionClient extends EventEmitter<{
 					return;
 				}
 				const parsed = parseServerMessage(response);
-				if (!parsed.ok || parsed.value.requestId !== input.requestId) {
+				if (!parsed.ok || !matchesReply(input, parsed.value)) {
 					socket.disconnect(); reject(new Error('Relay returned an invalid response. Connection closed.')); return;
 				}
 				if (parsed.value.type === 'error') {
@@ -98,15 +135,17 @@ export class SessionClient extends EventEmitter<{
 	}
 
 	async start(displayName: string): Promise<ServerMessage> {
-		return this.request({ protocolVersion: 1, requestId: randomUUID(), type: 'session.create', payload: { displayName } });
+  this.recovery = undefined; this.recovering = undefined;
+		return this.request({ protocolVersion: 2, requestId: randomUUID(), type: 'session.create', payload: { displayName } });
 	}
 	async join(inviteCode: string, displayName: string): Promise<ServerMessage> {
-		return this.request({ protocolVersion: 1, requestId: randomUUID(), type: 'session.joinRequest', payload: { inviteCode, displayName } });
+  this.recovery = undefined; this.recovering = undefined; this.applicant = { inviteCode, displayName };
+		return this.request({ protocolVersion: 2, requestId: randomUUID(), type: 'session.joinRequest', payload: { inviteCode, displayName } });
 	}
 	async decide(joinRequestId: string, approve: boolean): Promise<ServerMessage> {
 		if (this.state.kind !== 'host') { throw new Error('Only the session host can review join requests.'); }
 		try {
-			return await this.request({ protocolVersion: 1, requestId: randomUUID(), type: approve ? 'session.approve' : 'session.reject',
+			return await this.request({ protocolVersion: 2, requestId: randomUUID(), type: approve ? 'session.approve' : 'session.reject',
 				payload: { sessionId: this.state.sessionId, joinRequestId } });
 		} catch (error) {
 			if (error instanceof SessionRequestError && error.code === 'REQUEST_NOT_FOUND') {
@@ -117,9 +156,11 @@ export class SessionClient extends EventEmitter<{
 	}
 	async leave(): Promise<ServerMessage> {
 		if (this.state.kind === 'idle') { throw new Error('There is no active session to leave.'); }
-		return this.request({ protocolVersion: 1, requestId: randomUUID(), type: this.state.kind === 'host' ? 'session.end' : 'session.leave',
+		return this.request({ protocolVersion: 2, requestId: randomUUID(), type: this.state.kind === 'host' ? 'session.end' : 'session.leave',
 			payload: { sessionId: this.state.sessionId } });
 	}
+
+	disconnect(): void { this.socket?.disconnect(); }
 
 	dispose(): void {
 		this.removeAllListeners();
@@ -128,8 +169,9 @@ export class SessionClient extends EventEmitter<{
 		this.socket = undefined;
 		this.scopeEpoch += 1;
 		this.currentState = { kind: 'idle' };
+  this.recovery = undefined; this.recovering = undefined; this.applicant = undefined; this.participant = undefined;
 		this.pending.clear();
-		this.files.clear();
+		this.files.clear(); this.scopes.clear();
 	}
 
 	private accept(message: ServerMessage, acknowledgement = false): void {
@@ -138,31 +180,48 @@ export class SessionClient extends EventEmitter<{
 			case 'session.created':
 				if (!acknowledgement || state.kind !== 'idle') { return; }
 				this.setState({ kind: 'host', sessionId: message.payload.sessionId, participantId: message.payload.participantId, inviteCode: message.payload.inviteCode }); break;
+			case 'session.inviteUpdated':
+				if (acknowledgement && state.kind === 'host' && state.sessionId === message.payload.sessionId) { this.currentState = { ...state, inviteCode: message.payload.inviteCode }; }
+				break;
 			case 'session.joinPending':
 				if (!acknowledgement || state.kind !== 'idle') { return; }
+				this.joinCorrelation = message.requestId;
 				this.setState({ kind: 'pending', ...message.payload }); break;
 			case 'session.joined':
-				if (state.kind !== 'pending' || state.sessionId !== message.payload.sessionId) { return; }
+				if (state.kind !== 'pending' || state.sessionId !== message.payload.sessionId || this.joinCorrelation !== message.requestId) { return; }
 				this.setState({ kind: 'member', ...message.payload }); break;
 			case 'session.approvalRequested':
 				if (state.kind === 'host' && state.sessionId === message.payload.sessionId) { this.pending.set(message.payload.joinRequestId, message.payload); }
 				break;
 			case 'session.approved':
-			case 'session.requestRejected':
+    if (acknowledgement && state.kind === 'host' && state.sessionId === message.payload.sessionId) {
+     this.participant = { participantId: message.payload.participantId, displayName: this.pending.get(message.payload.joinRequestId)?.displayName ?? 'Participant' };
+    }
+    this.pending.delete(message.payload.joinRequestId); break;
+   case 'session.requestRejected':
 			case 'session.joinCancelled':
 				this.pending.delete(message.payload.joinRequestId); break;
 			case 'session.rejected':
-				if (state.kind === 'pending' && state.joinRequestId === message.payload.joinRequestId) { this.setState({ kind: 'idle' }); }
+				if (state.kind === 'pending' && state.joinRequestId === message.payload.joinRequestId) { this.setState({ kind: 'idle', reason: 'rejected' }); }
 				break;
 			case 'session.ended':
-				if (state.kind !== 'idle' && state.sessionId === message.payload.sessionId) { this.setState({ kind: 'idle' }); }
+				if (state.kind !== 'idle' && state.sessionId === message.payload.sessionId) { this.setState({ kind: 'idle', reason: 'ended' }); }
 				break;
 			case 'session.left':
 			case 'session.revoked':
 				if (state.kind !== 'idle' && state.sessionId === message.payload.sessionId
-					&& (state.kind === 'pending' || state.participantId === message.payload.participantId)) { this.setState({ kind: 'idle' }); }
+					&& (state.kind === 'pending' || state.participantId === message.payload.participantId)) { this.setState({ kind: 'idle', reason: message.type === 'session.revoked' ? 'revoked' : 'left' }); }
+    if (state.kind === 'host' && state.sessionId === message.payload.sessionId && this.participant?.participantId === message.payload.participantId) { this.participant = undefined; }
 				break;
 		}
+  if ((this.state.kind === 'host' || this.state.kind === 'member') && 'sessionId' in message.payload && this.state.sessionId === message.payload.sessionId) {
+   if (message.type === 'scope.available' && message.payload.ownerId !== this.state.participantId) { this.scopes.set(message.payload.ownerId, message.payload); }
+   if (message.type === 'scope.unavailable') {
+    if (this.scopes.get(message.payload.ownerId)?.scopeId === message.payload.scopeId) { this.scopes.delete(message.payload.ownerId); }
+    for (const [key, file] of this.files) { if (file.ownerId === message.payload.ownerId && file.scopeId === message.payload.scopeId) { this.files.delete(key); } }
+   }
+   if (['scope.available', 'scope.unavailable', 'source.request', 'source.release', 'tree.changed', 'file.relocated'].includes(message.type)) { this.emit('file', message); }
+  }
 		if (message.type === 'file.available' || message.type === 'file.unshared' || message.type === 'document.snapshot') {
 			if ((this.state.kind === 'host' || this.state.kind === 'member') && this.state.sessionId === message.payload.sessionId) {
 				const key = sharedFileKey(message.payload);
@@ -177,6 +236,9 @@ export class SessionClient extends EventEmitter<{
 	private setState(state: SessionState): void {
 		if (JSON.stringify(state) !== JSON.stringify(this.currentState)) { this.scopeEpoch += 1; }
 		this.currentState = state;
-		if (state.kind === 'idle') { this.pending.clear(); this.files.clear(); }
+		if (state.kind === 'idle') {
+   this.pending.clear(); this.files.clear(); this.scopes.clear(); this.participant = undefined; this.joinCorrelation = undefined;
+   if (state.reason !== 'disconnected') { this.recovery = undefined; this.recovering = undefined; this.applicant = undefined; }
+  }
 	}
 }

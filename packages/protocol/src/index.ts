@@ -1,11 +1,18 @@
 import { z } from 'zod';
+import { isTextContent, sharingRulesSchema } from './sharingRules';
+export * from './sharingRules';
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const MAX_DOCUMENT_BYTES = 256 * 1024;
 // Bound aggregate full-snapshot memory while allowing independently selected files.
 export const MAX_SHARED_FILES_PER_OWNER = 10;
+export const MAX_SUBSCRIPTIONS_PER_VIEWER = 10;
+export const INVITE_TTL_MS = 10 * 60 * 1000;
+export const MAX_FRAME_BYTES = 2 * 1024 * 1024;
+export const REQUESTS_PER_WINDOW = 50;
+export const REQUEST_WINDOW_MS = 5000;
 
-const idSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
+export const idSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 const displayNameSchema = z.string().min(1).max(80).refine(value => value.trim().length > 0);
 const revisionSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 
@@ -31,6 +38,7 @@ export const errorCodeSchema = z.enum([
 	'ALREADY_IN_SESSION',
 	'SESSION_FULL',
 	'REQUEST_NOT_FOUND'
+,	'SCOPE_REQUIRED', 'SCOPE_CHANGED', 'EXCLUDED_FILE', 'UNSUPPORTED_FILE', 'RATE_LIMITED'
 ]);
 export const protocolErrorSchema = z.strictObject({
 	code: errorCodeSchema,
@@ -54,10 +62,11 @@ export const documentSnapshotSchema = z.strictObject({
 	payload: z.strictObject({
 		...resource,
 		generation: idSchema,
+		scopeId: idSchema,
 		revision: revisionSchema,
 		relativePath: relativePathSchema,
 		languageId: z.string().min(1).max(80),
-		content: z.string().refine(content => new TextEncoder().encode(content).byteLength <= MAX_DOCUMENT_BYTES,
+		content: z.string().refine(isTextContent, 'Only text content is supported').refine(content => new TextEncoder().encode(content).byteLength <= MAX_DOCUMENT_BYTES,
 			'Snapshot exceeds the content byte limit')
 	})
 });
@@ -75,7 +84,43 @@ const fileUnsharedSchema = z.strictObject({ ...envelope, type: z.literal('file.u
 }) });
 const syncAckSchema = z.strictObject({ ...envelope, type: z.literal('sync.ack'), payload: z.strictObject({ ...fileLifecycle, revision: revisionSchema }) });
 
+// Bounded metadata pages; no file contents are included in the shared tree.
+export const MAX_TREE_PAGE_ENTRIES = 100;
+export const MAX_CATALOG_ENTRIES = 10000;
+export const sharedScopeSchema = z.strictObject({ ...session, ownerId: idSchema, scopeId: idSchema,
+ label: z.string().min(1).max(128), ownerName: displayNameSchema });
+export type SharedScope = z.infer<typeof sharedScopeSchema>;
+export const treeEntrySchema = z.strictObject({ fileId: idSchema, generation: idSchema,
+ relativePath: relativePathSchema, kind: z.enum(['directory', 'file']) });
+export type TreeEntry = z.infer<typeof treeEntrySchema>;
+const treeQuerySchema = z.strictObject({ kind: z.literal('tree'), directoryId: idSchema,
+ cursor: z.number().int().min(0).max(MAX_CATALOG_ENTRIES) });
+const readQuerySchema = z.strictObject({ kind: z.literal('read'), fileId: idSchema, generation: idSchema });
+export const sourceQuerySchema = z.discriminatedUnion('kind', [treeQuerySchema, readQuerySchema]);
+export type SourceQuery = z.infer<typeof sourceQuerySchema>;
+export const treePageSchema = z.strictObject({ ...session, ownerId: idSchema, scopeId: idSchema,
+ directoryId: idSchema, cursor: z.number().int().min(0).max(MAX_CATALOG_ENTRIES),
+ entries: z.array(treeEntrySchema).max(MAX_TREE_PAGE_ENTRIES),
+ nextCursor: z.number().int().positive().max(MAX_CATALOG_ENTRIES).optional() });
+export type TreePage = z.infer<typeof treePageSchema>;
+const sourceResultSchema = z.discriminatedUnion('kind', [
+ z.strictObject({ kind: z.literal('tree'), page: treePageSchema }),
+ z.strictObject({ kind: z.literal('read'), snapshot: documentSnapshotSchema.shape.payload }),
+ z.strictObject({ kind: z.literal('error'), error: protocolErrorSchema })
+]);
+export type SourceResult = z.infer<typeof sourceResultSchema>;
+const sourceScope = { ...session, ownerId: idSchema, scopeId: idSchema };
+
+const treeChangedSchema = z.strictObject({ ...envelope, type: z.literal('tree.changed'), payload: z.strictObject({ ...sourceScope, invalidated: z.array(idSchema).max(MAX_CATALOG_ENTRIES).optional() }) });
+const relocationPayload = z.strictObject({ ...sourceScope, previous: sharedFileSchema, replacement: sharedFileSchema, onDemand: z.boolean() });
 export const clientMessageSchema = z.discriminatedUnion('type', [
+ treeChangedSchema, z.strictObject({ ...envelope, type: z.literal('file.relocate'), payload: relocationPayload }),
+ z.strictObject({ ...envelope, type: z.literal('tree.list'), payload: z.strictObject({ ...sourceScope, directoryId: idSchema, cursor: z.number().int().min(0).max(MAX_CATALOG_ENTRIES) }) }),
+ z.strictObject({ ...envelope, type: z.literal('file.read'), payload: z.strictObject({ ...sourceScope, fileId: idSchema, generation: idSchema }) }),
+ z.strictObject({ ...envelope, type: z.literal('source.result'), payload: z.strictObject({ ...session, scopeId: idSchema, result: sourceResultSchema }) }),
+	z.strictObject({ ...envelope, type: z.literal('scope.set'), payload: z.strictObject({ ...session, scopeId: idSchema, rules: sharingRulesSchema, browse: z.boolean().optional(), label: z.string().min(1).max(128).optional() }) }),
+	z.strictObject({ ...envelope, type: z.literal('scope.clear'), payload: z.strictObject(session) }),
+	z.strictObject({ ...envelope, type: z.literal('session.refreshInvite'), payload: z.strictObject(session) }),
 	z.strictObject({ ...envelope, type: z.literal('file.share'), payload: documentSnapshotSchema.shape.payload }),
 	z.strictObject({ ...envelope, type: z.literal('file.unshare'), payload: z.strictObject(fileLifecycle) }),
 	z.strictObject({ ...envelope, type: z.literal('session.create'), payload: z.strictObject({ displayName: displayNameSchema }) }),
@@ -94,6 +139,16 @@ export const clientMessageSchema = z.discriminatedUnion('type', [
 ]);
 
 export const serverMessageSchema = z.discriminatedUnion('type', [
+ treeChangedSchema, z.strictObject({ ...envelope, type: z.literal('file.relocated'), payload: relocationPayload }),
+ z.strictObject({ ...envelope, type: z.literal('scope.available'), payload: sharedScopeSchema }),
+ z.strictObject({ ...envelope, type: z.literal('scope.unavailable'), payload: z.strictObject(sourceScope) }),
+ z.strictObject({ ...envelope, type: z.literal('tree.entries'), payload: treePageSchema }),
+ z.strictObject({ ...envelope, type: z.literal('source.request'), payload: z.strictObject({ ...sourceScope, query: sourceQuerySchema }) }),
+ z.strictObject({ ...envelope, type: z.literal('source.accepted'), payload: z.strictObject(session) }),
+ z.strictObject({ ...envelope, type: z.literal('source.release'), payload: z.strictObject({ ...sourceScope, fileId: idSchema, generation: idSchema }) }),
+	z.strictObject({ ...envelope, type: z.literal('scope.ready'), payload: z.strictObject({ ...session, ownerId: idSchema, scopeId: idSchema }) }),
+	z.strictObject({ ...envelope, type: z.literal('scope.cleared'), payload: z.strictObject({ ...session, ownerId: idSchema }) }),
+	z.strictObject({ ...envelope, type: z.literal('session.inviteUpdated'), payload: z.strictObject({ ...session, inviteCode: idSchema }) }),
 	fileAvailableSchema, fileUnsharedSchema, syncAckSchema,
 	z.strictObject({ ...envelope, type: z.literal('file.unsubscribed'), payload: z.strictObject(resource) }),
 	z.strictObject({ ...envelope, type: z.literal('session.joinCancelled'), payload: z.strictObject(decision) }),
@@ -129,7 +184,7 @@ function parseMessage<T>(schema: z.ZodType<T>, input: unknown): ParseResult<T> {
 		ok: false,
 		error: unsupportedVersion
 			? { code: 'UNSUPPORTED_PROTOCOL_VERSION', message: 'Unsupported PairBridge protocol version.' }
-			: { code: 'INVALID_MESSAGE', message: 'Message does not match PairBridge protocol v1.' }
+			: { code: 'INVALID_MESSAGE', message: 'Message does not match PairBridge protocol v2.' }
 	};
 }
 

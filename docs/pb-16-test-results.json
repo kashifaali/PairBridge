@@ -1,0 +1,69 @@
+{
+  "task": "PB-16",
+  "date": "2026-11-21",
+  "timezone": "Asia/Karachi",
+  "full": {
+    "nodePassed": 181,
+    "nativePassed": 61,
+    "distinctPassed": 242,
+    "failed": 0
+  },
+  "focusedCommand": {
+    "nodePassed": 173,
+    "nativePassed": 20,
+    "subsetOfFull": true,
+    "failed": 0
+  },
+  "quality": {
+    "typecheck": "passed",
+    "compile": "passed",
+    "lintErrors": 0,
+    "lintWarnings": 0,
+    "actionlint": "1.7.12 passed",
+    "diffCheck": "passed"
+  },
+  "freshCopy": {
+    "directory": "/tmp/pb16-fresh",
+    "source": "current uncommitted working tree; not Git HEAD",
+    "excluded": [
+      ".git",
+      "node_modules",
+      "out",
+      ".vscode-test",
+      "*.vsix"
+    ],
+    "frozenOfflineInstall": "passed",
+    "standaloneNodeVersion": "24.22.3",
+    "nodePassed": 181,
+    "headless": "Xvfb",
+    "nativePassed": 61,
+    "vscode": "1.147.0",
+    "platform": "Linux x64"
+  },
+  "negativeChecks": {
+    "unknownNodeGroup": "nonzero as expected",
+    "missingCompiledTests": "nonzero as expected",
+    "emptyNativeSelection": "exit 1, zero passing as expected",
+    "disposableValidationBypass": "four boundary assertions failed as expected; restored"
+  },
+  "ci": {
+    "workflow": ".github/workflows/ci.yml",
+    "hostedRun": "pending; no commit/push performed",
+    "nodeMajor": 24,
+    "pnpm": "10.34.4",
+    "runner": "ubuntu-24.04"
+  },
+  "verifiedFileSha256": {
+    "package.json": "409749fef4d527a288f3d27659f9e8efd701893227b8e656678cc69e24266700",
+    ".vscode-test.mjs": "ac46437c67db6d0fda7fc9c9ed0e3666b765d60defa5d14e5e2c5e5f58ec2729",
+    "scripts/test-node.cjs": "e3101b0003bc7f650363a1630d33071713c63bdf4806f951f72904e43c2b9b20",
+    ".github/workflows/ci.yml": "55f50d258705a44162047756a21191b6fdcd073fc7d0bb57611c5cb6a59b3d6d"
+  },
+  "pending": [
+    "First hosted GitHub Actions run after user commits/pushes complete tree",
+    "Windows/macOS",
+    "Minimum VS Code engine version",
+    "Installed VSIX/two physical laptops",
+    "Human accessibility/theme review"
+  ]
+}

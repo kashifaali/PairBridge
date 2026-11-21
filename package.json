@@ -102,6 +102,80 @@
         "title": "Share Files",
         "category": "PairBridge",
         "enablement": "(pairbridge.canShareFiles) && !pairbridge.busy"
+      },
+      {
+        "command": "pairbridge.configureSharing",
+        "title": "Select and Review Sharing Folder",
+        "category": "PairBridge",
+        "enablement": "pairbridge.canConfigureSharing && !pairbridge.busy"
+      },
+      {
+        "command": "pairbridge.refreshInvite",
+        "title": "Refresh Invite Code",
+        "category": "PairBridge",
+        "enablement": "pairbridge.canRefreshInvite && !pairbridge.busy"
+      },
+      {
+        "command": "pairbridge.browseSharedFiles",
+        "title": "Browse Shared Files",
+        "category": "PairBridge"
+      },
+      {
+        "command": "pairbridge.refreshSharedFiles",
+        "title": "Refresh Shared Files",
+        "category": "PairBridge",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "pairbridge.stopSharingFolder",
+        "title": "Stop Sharing Folder",
+        "category": "PairBridge",
+        "enablement": "pairbridge.hasSharingScope && !pairbridge.busy"
+      },
+      {
+        "command": "pairbridge.openTreeFile",
+        "title": "Open Shared Tree File",
+        "category": "PairBridge"
+      },
+      {
+        "command": "pairbridge.loadMoreSharedFiles",
+        "title": "Load More Shared Files",
+        "category": "PairBridge"
+      },
+      {
+        "command": "pairbridge.retrySharedDirectory",
+        "title": "Retry Shared Directory",
+        "category": "PairBridge"
+      },
+      {
+        "command": "pairbridge.reconnectSession",
+        "title": "Reconnect and Request Approval",
+        "category": "PairBridge",
+        "enablement": "pairbridge.canReconnectSession && !pairbridge.busy"
+      },
+      {
+        "command": "pairbridge.revokeParticipant",
+        "title": "Revoke Participant Access",
+        "category": "PairBridge",
+        "enablement": "pairbridge.canRevokeParticipant && !pairbridge.busy"
+      },
+      {
+        "command": "pairbridge.manageSession",
+        "title": "Manage Session",
+        "category": "PairBridge",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "pairbridge.showDiagnostics",
+        "title": "Open Safe Diagnostics",
+        "category": "PairBridge",
+        "icon": "$(output)"
+      },
+      {
+        "command": "pairbridge.clearDiagnostics",
+        "title": "Clear Diagnostics",
+        "category": "PairBridge",
+        "icon": "$(clear-all)"
       }
     ],
     "configuration": {
@@ -115,17 +189,28 @@
         "pairbridge.shareRoot": {
           "type": "string",
           "default": "",
-          "description": "Optional absolute sharing root. Empty uses workspace folders, or the selected file parent when no folder is open."
+          "description": "Optional initial folder-picker suggestion. Never authorizes sharing without explicit review and confirmation."
         },
         "pairbridge.excludedNames": {
           "type": "array",
           "items": {
             "type": "string",
-            "maxLength": 128
+            "maxLength": 128,
+            "minLength": 1
           },
           "maxItems": 64,
           "default": [],
-          "description": "Additional excluded file/directory basename patterns (* wildcard). Built-in .git, node_modules, .env, .env.*, *.pem and *.key exclusions always apply."
+          "description": "Additional excluded basename patterns (* wildcard). Changing policy stops current sharing until the folder is reviewed again."
+        },
+        "pairbridge.includeGenerated": {
+          "type": "boolean",
+          "default": false,
+          "description": "Include dependency/build output paths after explicit folder review. Mandatory sensitive/internal exclusions always apply."
+        },
+        "pairbridge.respectGitignore": {
+          "type": "boolean",
+          "default": true,
+          "description": "Import the selected root .gitignore into the reviewed policy. Nested .gitignore files are not imported."
         }
       }
     },
@@ -182,23 +267,118 @@
         {
           "command": "pairbridge.shareFiles",
           "when": "pairbridge.canShareFiles"
+        },
+        {
+          "command": "pairbridge.configureSharing",
+          "when": "pairbridge.canConfigureSharing"
+        },
+        {
+          "command": "pairbridge.refreshInvite",
+          "when": "pairbridge.canRefreshInvite"
+        },
+        {
+          "command": "pairbridge.openTreeFile",
+          "when": "false"
+        },
+        {
+          "command": "pairbridge.loadMoreSharedFiles",
+          "when": "false"
+        },
+        {
+          "command": "pairbridge.retrySharedDirectory",
+          "when": "false"
+        },
+        {
+          "command": "pairbridge.stopSharingFolder",
+          "when": "pairbridge.hasSharingScope"
+        },
+        {
+          "command": "pairbridge.reconnectSession",
+          "when": "pairbridge.canReconnectSession"
+        },
+        {
+          "command": "pairbridge.revokeParticipant",
+          "when": "pairbridge.canRevokeParticipant"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "pairbridge.refreshSharedFiles",
+          "when": "view == pairbridge.sharedFiles",
+          "group": "navigation"
+        },
+        {
+          "command": "pairbridge.manageSession",
+          "when": "view == pairbridge.session",
+          "group": "navigation"
+        },
+        {
+          "command": "pairbridge.showDiagnostics",
+          "when": "view == pairbridge.session",
+          "group": "2_help"
         }
       ]
-    }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "pairbridge",
+          "title": "PairBridge",
+          "icon": "media/pairbridge.svg"
+        }
+      ]
+    },
+    "views": {
+      "pairbridge": [
+        {
+          "id": "pairbridge.session",
+          "name": "Session",
+          "contextualTitle": "PairBridge"
+        },
+        {
+          "id": "pairbridge.sharedFiles",
+          "name": "Shared Files",
+          "contextualTitle": "PairBridge"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "pairbridge.sharedFiles",
+        "when": "!pairbridge.sessionState || pairbridge.sessionState == idle",
+        "contents": "Share reviewed code folders read-only.\n[Start Session](command:pairbridge.startSession)\n[Join Session](command:pairbridge.joinSession)"
+      },
+      {
+        "view": "pairbridge.sharedFiles",
+        "when": "pairbridge.sessionState == pending",
+        "contents": "Waiting for the host to approve your request. No file access yet.\n[Cancel Join Request](command:pairbridge.cancelJoin)"
+      },
+      {
+        "view": "pairbridge.sharedFiles",
+        "when": "pairbridge.sessionState == host || pairbridge.sessionState == member",
+        "contents": "No peer folder or selected file is available yet. Ask the other participant to select and review their sharing folder.\nTo expose your own folder:\n[Select and Review Sharing Folder](command:pairbridge.configureSharing)"
+      }
+    ]
   },
   "scripts": {
     "vscode:prepublish": "pnpm run compile",
     "compile": "tsc -b tsconfig.json packages/server/tsconfig.json",
     "watch": "tsc -b -w tsconfig.json packages/server/tsconfig.json",
     "pretest": "pnpm run compile && pnpm run lint",
-    "lint": "eslint src packages",
-    "test": "vscode-test",
+    "lint": "eslint src packages --max-warnings 0",
+    "test": "vscode-test --label full --fail-zero",
     "typecheck": "tsc -b tsconfig.json packages/server/tsconfig.json --pretty false",
     "test:protocol": "pnpm run compile && node --test packages/protocol/out/test/*.test.js packages/server/out/test/*.test.js",
     "server": "pnpm --filter @pairbridge/server start",
     "experiment:pb05": "pnpm run compile && node packages/server/out/experiments/pb05.js",
-    "test:policy": "pnpm run compile && node --test out/experiments/sharingPolicy.test.js",
-    "test:commands": "pnpm run compile && node --test out/experiments/sessionActions.test.js"
+    "test:policy": "pnpm run compile && node --test out/experiments/*.test.js",
+    "test:commands": "pnpm run compile && node --test out/experiments/sessionActions.test.js",
+    "test:node": "pnpm run compile && node scripts/test-node.cjs",
+    "test:boundary": "pnpm run compile && node scripts/test-node.cjs boundary",
+    "test:lifecycle": "pnpm run compile && node scripts/test-node.cjs lifecycle",
+    "test:regression": "pnpm run compile && node scripts/test-node.cjs regression && vscode-test --label regression --fail-zero",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run test:node",
+    "check:all": "pnpm run check && pnpm test"
   },
   "devDependencies": {
     "@types/vscode": "~1.145.0",

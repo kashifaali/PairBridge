@@ -2,7 +2,7 @@
 // A separate VS Code process/user-data directory gives the second participant
 // an independent extension host while the first remains under the debugger.
 const { spawn } = require('node:child_process');
-const { mkdirSync, mkdtempSync, rmSync } = require('node:fs');
+const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 
 const executable = process.argv[2];
@@ -14,6 +14,16 @@ const workspace = path.resolve(__dirname, '..');
 const profiles = path.join(workspace, '.vscode-test');
 mkdirSync(profiles, { recursive: true });
 const profile = mkdtempSync(path.join(profiles, 'manual-participant-'));
+// Use VS Code's in-window picker in the isolated Linux profile. Native system
+// dialogs can fail in a separately launched development process (Open Folder
+// and untitled Save As both use them). Never change the user's normal profile.
+if (process.platform === 'linux') {
+  const user = path.join(profile, 'User');
+  mkdirSync(user, { recursive: true });
+  writeFileSync(path.join(user, 'settings.json'), JSON.stringify({
+    'files.simpleDialog.enable': true
+  }, null, 2) + '\n');
+}
 const environment = { ...process.env };
 // Do not inherit the parent Node debugger or redirect this app into the source instance.
 for (const key of ['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'VSCODE_INSPECTOR_OPTIONS', 'VSCODE_IPC_HOOK_CLI']) {

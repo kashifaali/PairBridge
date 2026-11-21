@@ -15,7 +15,7 @@ async function connect(url: string): Promise<Socket> {
 	return socket;
 }
 async function send(socket: Socket, type: ClientMessage['type'], payload: object): Promise<ServerMessage> {
-	const response: unknown = await socket.timeout(3000).emitWithAck('pairbridge:request', { protocolVersion: 1, requestId: randomUUID(), type, payload });
+	const response: unknown = await socket.timeout(3000).emitWithAck('pairbridge:request', { protocolVersion: 2, requestId: randomUUID(), type, payload });
 	return serverMessageSchema.parse(response);
 }
 function next(socket: Socket, type: ServerMessage['type']): Promise<ServerMessage> {
@@ -108,7 +108,7 @@ for (const failure of ['request flood', 'oversized transport frame'] as const) {
 			host.once('disconnect', () => { clearTimeout(timer); resolve(); });
 		});
 		host.emit('pairbridge:request', failure === 'request flood'
-			? { protocolVersion: 1, requestId: randomUUID(), type: 'session.create', payload: { displayName: 'Over budget' } }
+			? { protocolVersion: 2, requestId: randomUUID(), type: 'session.create', payload: { displayName: 'Over budget' } }
 			: { oversized: 'x'.repeat(2 * 1024 * 1024 + 1) }, () => {});
 		await Promise.all([lost, ended]);
 		const rejected = await send(guest, 'session.joinRequest', { inviteCode: created.payload.inviteCode, displayName: 'Retry' });
@@ -116,3 +116,35 @@ for (const failure of ['request flood', 'oversized transport frame'] as const) {
 		if (rejected.type === 'error') { assert.equal(rejected.payload.code, 'SESSION_NOT_FOUND'); }
 	});
 }
+
+test('relay rejects browser-origin handshakes for this native-only MVP', { timeout: 10000 }, async t => {
+ const relay = createRelayServer(); const url = await relay.listen(0);
+ const socket = io(url, { transports: ['websocket'], reconnection: false, autoConnect: false, timeout: 2000, extraHeaders: { Origin: 'https://untrusted.example' } });
+ t.after(async () => { socket.disconnect(); await relay.close(); });
+ await new Promise<void>((resolve, reject) => {
+  socket.once('connect', () => reject(new Error('Browser origin was accepted')));
+  socket.once('connect_error', () => resolve()); socket.connect();
+ });
+ assert.equal(socket.connected, false);
+});
+
+test('requests without acknowledgement cannot bypass the transport rate limit', { timeout: 10000 }, async t => {
+ const relay = createRelayServer(); const url = await relay.listen(0); const socket = await connect(url);
+ t.after(async () => { socket.disconnect(); await relay.close(); });
+ const lost = new Promise<void>((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Error('Unacknowledged flood was not limited')), 3000);
+  socket.once('disconnect', () => { clearTimeout(timer); resolve(); });
+ });
+ for (let i = 0; i < 51; i++) { socket.emit('pairbridge:request', { invalid: true }); }
+ await lost;
+});
+
+test('failed-join address throttle survives reconnecting to the real relay', { timeout: 10000 }, async t => {
+ const relay = createRelayServer(); const url = await relay.listen(0); const host = await connect(url); let probe = await connect(url);
+ t.after(async () => { host.disconnect(); probe.disconnect(); await relay.close(); });
+ const created = await send(host, 'session.create', { displayName: 'Host' }); if (created.type !== 'session.created') { throw new Error('Host missing'); }
+ for (let i = 0; i < 5; i++) { assert.equal((await send(probe, 'session.joinRequest', { inviteCode: 'wrong_invite', displayName: 'Probe' })).type, 'error'); }
+ probe.disconnect(); probe = await connect(url);
+ const rejected = await send(probe, 'session.joinRequest', { inviteCode: created.payload.inviteCode, displayName: 'Probe' });
+ assert.ok(rejected.type === 'error' && rejected.payload.code === 'RATE_LIMITED');
+});

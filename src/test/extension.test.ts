@@ -111,17 +111,17 @@ suite('PB-01 native shared document', function () {
 suite('PB-02 extension protocol boundary', () => {
 	test('uses the shared contract for snapshots and rejects unexpected fields', () => {
 		const snapshot = {
-			protocolVersion: 1, requestId: 'request_1', type: 'document.snapshot',
+			protocolVersion: 2, requestId: 'request_1', type: 'document.snapshot',
 			payload: {
 				sessionId: 'session_1', ownerId: 'participant_guest', fileId: 'file_1',
-				generation: 'generation_1', revision: 1, relativePath: 'src/demo.ts',
+				scopeId: 'test_scope', generation: 'generation_1', revision: 1, relativePath: 'src/demo.ts',
 				languageId: 'typescript', content: '// unsaved code\n'
 			}
 		};
 		assert.strictEqual(validateIncomingServerMessage(snapshot).ok, true);
 		const rejected = validateIncomingServerMessage({ ...snapshot, role: 'host' });
 		assert.deepStrictEqual(rejected, {
-			ok: false, error: { code: 'INVALID_MESSAGE', message: 'Message does not match PairBridge protocol v1.' }
+			ok: false, error: { code: 'INVALID_MESSAGE', message: 'Message does not match PairBridge protocol v2.' }
 		});
 	});
 });
