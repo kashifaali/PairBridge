@@ -15,6 +15,11 @@ export class SessionRequestError extends Error {
 	constructor(readonly code: ErrorCode, message: string) { super(message); }
 }
 
+export class RelayUnavailableError extends Error {
+ readonly code = 'RELAY_UNAVAILABLE';
+ constructor() { super('Cannot connect to the PairBridge relay. Start the relay and check the configured server URL.'); }
+}
+
 // One live connection is one server-assigned identity. No automatic reconnect or request replay.
 export class SessionClient extends EventEmitter<{
 	state: [SessionState];
@@ -98,7 +103,7 @@ export class SessionClient extends EventEmitter<{
 			const connected = () => { cleanup(); resolve(); };
 			const failed = () => {
 				cleanup(); socket.disconnect();
-				reject(new Error('Cannot connect to the PairBridge relay. Start it with pnpm run server and check the server URL.'));
+				reject(new RelayUnavailableError());
 			};
 			socket.once('connect', connected);
 			socket.once('connect_error', failed);

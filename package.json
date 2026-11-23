@@ -378,18 +378,23 @@
     "test:lifecycle": "pnpm run compile && node scripts/test-node.cjs lifecycle",
     "test:regression": "pnpm run compile && node scripts/test-node.cjs regression && vscode-test --label regression --fail-zero",
     "check": "pnpm run typecheck && pnpm run lint && pnpm run test:node",
-    "check:all": "pnpm run check && pnpm test"
+    "check:all": "pnpm run check && pnpm test",
+    "package:private": "pnpm run check && node scripts/package.cjs",
+    "test:package": "pnpm run package:private && node scripts/verify-package.cjs"
   },
   "devDependencies": {
-    "@types/vscode": "~1.145.0",
+    "@pairbridge/server": "workspace:*",
     "@types/mocha": "^10.0.10",
     "@types/node": "24.x",
-    "typescript-eslint": "^8.61.1",
-    "eslint": "^10.5.0",
-    "typescript": "^6.0.3",
+    "@types/vscode": "~1.145.0",
     "@vscode/test-cli": "^0.0.15",
     "@vscode/test-electron": "^3.0.0",
-    "@pairbridge/server": "workspace:*"
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
+    "eslint": "^10.5.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.61.1",
+    "yauzl": "3.4.0"
   },
   "overrides": {
     "diff": "^8.0.4",

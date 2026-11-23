@@ -1,0 +1,87 @@
+{
+  "task": "PB-17",
+  "date": "2026-11-22",
+  "timezone": "Asia/Karachi",
+  "status": "local packaging verified; physical two-laptop gate pending",
+  "regressions": {
+    "nodePassed": 182,
+    "nativePassed": 61,
+    "nativeEnvironment": "isolated Xvfb",
+    "failedFinal": 0,
+    "earlierDesktopIssue": "clipboard focus interference; not counted as passed"
+  },
+  "quality": {
+    "compile": "passed",
+    "typecheck": "passed",
+    "lintErrors": 0,
+    "lintWarnings": 0,
+    "frozenOfflineInstall": "passed",
+    "scriptSyntax": "passed",
+    "diffCheck": "passed"
+  },
+  "package": {
+    "extensionId": "kashifaali.pairbridge",
+    "version": "0.0.1",
+    "minimumVSCode": "^1.145.0",
+    "relayNode": "24.x",
+    "sha256": {
+      "pairbridge-0.0.1.vsix": "5c1540095ae85347183f741fd08c3e1cfe9cca18a560340bae1c7b8a90a547b4",
+      "pairbridge-relay.cjs": "b261f298fdbeed28e713acca669848504163535a35f18854bb01e46c936a153e",
+      "PAIRBRIDGE-SETUP.md": "f6d89c2fd588a30d9c87f534db9f0a7970f390dfd2392673d1b6b7248c705c69",
+      "THIRD_PARTY_NOTICES.txt": "f58a089d412040417b47b1150defbdb40d54bd7d17d8c313fe5a8652f824a88f"
+    },
+    "archiveEntries": [
+      "extension.vsixmanifest",
+      "[Content_Types].xml",
+      "extension/changelog.md",
+      "extension/readme.md",
+      "extension/THIRD_PARTY_NOTICES.txt",
+      "extension/package.json",
+      "extension/dist/extension.cjs",
+      "extension/media/pairbridge.svg"
+    ],
+    "twoLaptopGate": "pending manual verification"
+  },
+  "installed": {
+    "passed": true,
+    "installedExtension": true,
+    "editor": "1.147.0",
+    "extensionId": "kashifaali.pairbridge",
+    "checks": [
+      "fresh-profile VSIX installation",
+      "installed activation outside checkout",
+      "production command registration",
+      "native TSX readonly tab",
+      "same document revision update",
+      "actual clipboard copy",
+      "typing/pasting blocked",
+      "local editable file alongside and saved",
+      "close/reopen latest revision",
+      "session view and diagnostics commands"
+    ],
+    "relayStandalone": "passed: create/pending/denied-before-approval/approve/end/old invite denied",
+    "sha256": {
+      "pairbridge-0.0.1.vsix": "5c1540095ae85347183f741fd08c3e1cfe9cca18a560340bae1c7b8a90a547b4",
+      "pairbridge-relay.cjs": "b261f298fdbeed28e713acca669848504163535a35f18854bb01e46c936a153e",
+      "PAIRBRIDGE-SETUP.md": "f6d89c2fd588a30d9c87f534db9f0a7970f390dfd2392673d1b6b7248c705c69",
+      "THIRD_PARTY_NOTICES.txt": "f58a089d412040417b47b1150defbdb40d54bd7d17d8c313fe5a8652f824a88f"
+    },
+    "twoPhysicalLaptops": "pending manual verification"
+  },
+  "negativeChecks": [
+    "modified artifact rejected before installation; restored",
+    "old Node version rejected"
+  ],
+  "physicalPilotOS": "Ubuntu reported by user; device/editor versions not verified",
+  "pending": [
+    "two physical laptop clean installs",
+    "secure actual laptop-to-laptop transport",
+    "manual interruption/rename/delete/reject/revoke/end/restart checks",
+    "minimum VS Code engine/platform coverage",
+    "new CI package step hosted execution"
+  ],
+  "publication": {
+    "marketplace": false,
+    "commitPushPerformed": false
+  }
+}

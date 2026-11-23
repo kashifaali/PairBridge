@@ -1,6 +1,17 @@
 # PairBridge
 
-## Current work — PB-16 CI and regression checks
+## Current work — PB-17 private package
+
+Build with Node.js 24: **`pnpm run package:private`**. Outputs are in `artifacts/`:
+the private VSIX, standalone relay, setup guide and SHA-256 manifest.
+**`pnpm run test:package`** verifies a fresh-profile installed VSIX and the
+standalone relay outside the checkout. Normal VSIX users do not need F5 or pnpm.
+
+See [private install/network/pilot instructions](docs/pb-17-private-install.md)
+and [PB-17 packaging evidence and release gate](docs/pb-17-release-gate.md).
+The physical two-laptop gate remains pending; packaging is not Marketplace publishing.
+
+## PB-16 CI and regression checks baseline
 
 Run **`pnpm run check`** for typecheck, strict lint, compile and all Node tests.
 Run **`pnpm run check:all`** to include the full native VS Code suite.

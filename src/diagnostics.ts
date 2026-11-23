@@ -1,6 +1,6 @@
 import type { ErrorCode } from '@pairbridge/protocol';
 
-export type DiagnosticCode = ErrorCode | 'CONNECTION_LOST' | 'REQUEST_TIMEOUT' | 'ACTION_FAILED';
+export type DiagnosticCode = ErrorCode | 'RELAY_UNAVAILABLE' | 'CONNECTION_LOST' | 'REQUEST_TIMEOUT' | 'ACTION_FAILED';
 export type DiagnosticOperation = 'session' | 'sharing' | 'browse' | 'connection';
 export interface Failure { code: DiagnosticCode; message: string; next: string }
 const guidance: Partial<Record<DiagnosticCode, [string, string]>> = {
@@ -17,6 +17,7 @@ const guidance: Partial<Record<DiagnosticCode, [string, string]>> = {
  RATE_LIMITED: ['Too many requests.', 'Wait a moment before retrying.'],
  SESSION_FULL: ['The session or file limit was reached.', 'Close shared tabs or stop a selected share, then retry.'],
  REVISION_MISMATCH: ['The file revision changed.', 'Refresh Shared Files and reopen the current file.'],
+ RELAY_UNAVAILABLE: ['Cannot reach the PairBridge relay. No session was started.', 'Start the relay with node pairbridge-relay.cjs (or pnpm run server in the source project), keep its terminal open, and check PairBridge: Server URL.'],
  CONNECTION_LOST: ['Connection closed. Shared content is unavailable.', 'Reconnect and request approval, or start/join a new session.'],
  REQUEST_TIMEOUT: ['The relay did not acknowledge the action. Its result is unknown.', 'Reconnect and check session status before trying again.'],
  ACTION_FAILED: ['PairBridge could not complete the action.', 'Check your session and reviewed folder, then retry.'],
@@ -35,6 +36,7 @@ export function describeFailure(error: unknown): Failure {
  else {
   const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
   if (/did not reply|result is unknown|timeout/i.test(message)) { code = 'REQUEST_TIMEOUT'; }
+  else if (/cannot connect to the PairBridge relay/i.test(message)) { code = 'RELAY_UNAVAILABLE'; }
   else if (/connect|disconnected|relay.*URL/i.test(message)) { code = 'CONNECTION_LOST'; }
   else if (/256 KiB|byte limit/i.test(message)) { code = 'PAYLOAD_TOO_LARGE'; }
   else if (/excluded/i.test(message)) { code = 'EXCLUDED_FILE'; }

@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import { createRelayServer } from '@pairbridge/server';
-import { SessionClient, SessionRequestError } from '../sessionClient';
+import { SessionClient, SessionRequestError, RelayUnavailableError } from '../sessionClient';
 import type { ServerMessage } from '@pairbridge/protocol';
 
 function nextMessage(client: SessionClient, type: ServerMessage['type']): Promise<ServerMessage> {
@@ -31,6 +31,16 @@ suite('PB-03 extension session client', function () {
 		await host.connect(url); await guest.connect(url);
 	});
 	teardown(async () => { host.dispose(); guest.dispose(); await relay.close(); });
+
+ test('unreachable relay is a startup error; retry can create a session normally',async()=>{
+  const missing=createRelayServer();const url=await missing.listen(0);await missing.close();
+  const client=new SessionClient();let disconnected=false;client.on('disconnected',()=>{disconnected=true;});
+  try {
+   await assert.rejects(client.connect(url),error=>error instanceof RelayUnavailableError && error.code==='RELAY_UNAVAILABLE');
+   assert.deepEqual(client.state,{kind:'idle'});assert.equal(client.canReconnect,false);assert.equal(disconnected,false);
+   await client.connect(host.endpoint!);await client.start('Retry');assert.equal(client.state.kind,'host');await client.leave();
+  } finally {client.dispose();}
+ });
 
 	test('start → pending → approve → member → leave retains the host role', async () => {
 		await host.start('Host'); assert.equal(stateKind(host), 'host');

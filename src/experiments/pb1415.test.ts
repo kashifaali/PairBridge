@@ -47,3 +47,11 @@ test('PB-14 native session view and management/diagnostics commands are contribu
  assert.equal(manifest.contributes.views.pairbridge[0].id,'pairbridge.session');
  for(const name of ['manageSession','showDiagnostics','clearDiagnostics']) { assert.ok(manifest.contributes.commands.some((c:{command:string})=>c.command==='pairbridge.'+name)); }
 });
+
+test('startup relay failure gives startup guidance without implying lost membership',()=>{
+ const failure=describeFailure({code:'RELAY_UNAVAILABLE',message:secret});
+ assert.equal(failure.code,'RELAY_UNAVAILABLE'); assert.match(failure.message,/No session was started/);
+ assert.match(failure.next,/Start the relay/); assert.ok(!JSON.stringify(failure).includes(secret));
+ assert.equal(describeFailure(new Error('Cannot connect to the PairBridge relay.')).code,'RELAY_UNAVAILABLE');
+ assert.equal(describeFailure(new Error('PairBridge is disconnected.')).code,'CONNECTION_LOST');
+});
