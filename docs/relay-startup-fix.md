@@ -31,3 +31,22 @@ Temporary logs: /tmp/pb-relay-fix-check.log, /tmp/pb-relay-fix-isolated.log,
 active session; its log and PID record are /tmp/pairbridge-user-relay.log and
 /tmp/pairbridge-user-relay.pid. These are local process records, not a permanent
 system service. No commit/push or physical-pilot completion is claimed.
+
+## Follow-up: source relay startup reports a busy port
+
+The next `pnpm run server` attempt conflicted with the background relay left
+running during the earlier connection check. Its PID and working directory were
+verified before stopping that specific process. Run only one relay on a port.
+
+The source relay CLI now reports `RELAY_PORT_IN_USE` for an occupied port,
+`RELAY_INVALID_PORT` for invalid port configuration, and `RELAY_BIND_DENIED` for
+a bind permission failure. Other failures retain the sanitized generic message.
+Raw configuration and error stacks are not printed. Existing relay processes
+are never stopped automatically.
+
+Four subprocess regression cases cover occupied-port diagnostics, leaving the
+existing listener intact, invalid numeric ports and redaction of invalid text.
+The source startup was checked using `pnpm run server`. That verification relay
+was then stopped so the user can run it in their own terminal and keep it open.
+This source-only fix does not rebuild or change the previously packaged VSIX
+or standalone relay artifact.

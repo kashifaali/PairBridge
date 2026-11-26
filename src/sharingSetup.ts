@@ -44,7 +44,7 @@ function safeRelayOrigin(value: string): string {
 	if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.pathname !== '/' || endpoint.search || endpoint.hash) { throw new Error('Use an HTTP(S) origin without embedded credentials, path or token.'); }
 	return endpoint.origin;
 }
-async function chooseFolder(): Promise<string | undefined> {
+export async function chooseFolder(): Promise<string | undefined> {
 	const configured = vscode.workspace.getConfiguration('pairbridge').get<string>('shareRoot', '').trim();
 	const options: Array<vscode.QuickPickItem & { folder?: string }> = [];
 	for (const folder of vscode.workspace.workspaceFolders ?? []) { if (folder.uri.scheme === 'file') { options.push({ label: 'Use Open Workspace: ' + folder.name, description: folder.uri.fsPath, folder: folder.uri.fsPath }); } }

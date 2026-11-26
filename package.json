@@ -308,14 +308,14 @@
           "group": "navigation"
         },
         {
-          "command": "pairbridge.manageSession",
-          "when": "view == pairbridge.session",
-          "group": "navigation"
-        },
-        {
           "command": "pairbridge.showDiagnostics",
           "when": "view == pairbridge.session",
-          "group": "2_help"
+          "group": "2_help@1"
+        },
+        {
+          "command": "pairbridge.clearDiagnostics",
+          "when": "view == pairbridge.session",
+          "group": "2_help@2"
         }
       ]
     },
@@ -332,12 +332,15 @@
       "pairbridge": [
         {
           "id": "pairbridge.session",
+          "type": "webview",
           "name": "Session",
+          "initialSize": 1,
           "contextualTitle": "PairBridge"
         },
         {
           "id": "pairbridge.sharedFiles",
           "name": "Shared Files",
+          "initialSize": 1,
           "contextualTitle": "PairBridge"
         }
       ]
@@ -346,17 +349,17 @@
       {
         "view": "pairbridge.sharedFiles",
         "when": "!pairbridge.sessionState || pairbridge.sessionState == idle",
-        "contents": "Share reviewed code folders read-only.\n[Start Session](command:pairbridge.startSession)\n[Join Session](command:pairbridge.joinSession)"
+        "contents": "No files shared yet.\nShared files will appear here."
       },
       {
         "view": "pairbridge.sharedFiles",
         "when": "pairbridge.sessionState == pending",
-        "contents": "Waiting for the host to approve your request. No file access yet.\n[Cancel Join Request](command:pairbridge.cancelJoin)"
+        "contents": "No files shared yet.\nWaiting for host approval."
       },
       {
         "view": "pairbridge.sharedFiles",
         "when": "pairbridge.sessionState == host || pairbridge.sessionState == member",
-        "contents": "No peer folder or selected file is available yet. Ask the other participant to select and review their sharing folder.\nTo expose your own folder:\n[Select and Review Sharing Folder](command:pairbridge.configureSharing)"
+        "contents": "No files shared yet.\nYour teammate’s shared files will appear here."
       }
     ]
   },

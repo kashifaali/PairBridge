@@ -56,10 +56,12 @@ async function main() {
   const optional=['bufferutil','utf-8-validate'];
   await bundle('src/extension.ts',join(stage,'dist/extension.cjs'),['vscode',...optional]);
   await bundle('packages/server/src/main.ts',join(output,'pairbridge-relay.cjs'),optional);
-  const packaged={...manifest,publisher:'kashifaali',displayName:'PairBridge',main:'./dist/extension.cjs',repository:{type:'git',url:'https://github.com/kashifaali/PairBridge.git'},files:['dist/extension.cjs','media/pairbridge.svg','README.md','CHANGELOG.md','THIRD_PARTY_NOTICES.txt']};
+  const sessionAssets = ['session.css','session.js','link.svg','more.svg','shield.svg','folder.svg','refresh.svg','copy.svg','chevron.svg','plus.svg'];
+  const packaged={...manifest,publisher:'kashifaali',displayName:'PairBridge',main:'./dist/extension.cjs',repository:{type:'git',url:'https://github.com/kashifaali/PairBridge.git'},files:['dist/extension.cjs','media/pairbridge.svg',...sessionAssets.map(name=>'media/session/'+name),'README.md','CHANGELOG.md','THIRD_PARTY_NOTICES.txt']};
   for(const key of ['scripts','dependencies','devDependencies','overrides','packageManager']) { delete packaged[key]; }
   await fs.writeFile(join(stage,'package.json'),JSON.stringify(packaged,null,2));
   await fs.copyFile(join(root,'media/pairbridge.svg'),join(stage,'media/pairbridge.svg'));
+  await fs.cp(join(root,'media/session'),join(stage,'media/session'),{recursive:true});
   await fs.copyFile(join(root,'docs/pb-17-private-install.md'),join(stage,'README.md'));
   await fs.copyFile(join(root,'CHANGELOG.md'),join(stage,'CHANGELOG.md'));
   const legal=[...notices].sort(([a],[b])=>a.localeCompare(b)).map(([,text])=>text).join('\n\n---\n\n');
@@ -69,6 +71,7 @@ async function main() {
   await createVSIX({cwd:stage,packagePath:file,dependencies:false,skipLicense:true});
   const entries=await inspect(file);
   const allowed=new Set(['extension/package.json','extension/readme.md','extension/changelog.md','extension/media/pairbridge.svg','extension/dist/extension.cjs','extension/THIRD_PARTY_NOTICES.txt','extension.vsixmanifest','[Content_Types].xml']);
+  for (const name of sessionAssets) { allowed.add('extension/media/session/'+name); }
   for(const name of entries) { if(!allowed.has(name)) { throw Error('Unexpected archive entry: '+name); } }
   for(const name of allowed) { if(!entries.includes(name)) { throw Error('Missing package entry: '+name); } }
   await fs.copyFile(join(root,'docs/pb-17-private-install.md'),join(output,'PAIRBRIDGE-SETUP.md'));

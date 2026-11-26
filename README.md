@@ -23,7 +23,19 @@ checks plus headless native tests. Current hosted results are available in
 [GitHub Actions](https://github.com/kashifaali/PairBridge/actions).
 See [PB-16 commands, coverage and verification evidence](docs/pb-16-ci-regressions.md).
 
-## PB-14 / PB-15 native session UX baseline
+## Updated Figma session UI
+
+The **PairBridge → Session** sidebar now uses the Figma card layout for Start,
+Join, approval, participants, sharing and folder review. **Shared Files** remains
+a native tree and received code opens in native read-only editors. Folder review
+shows the actual local scope, policy, relay and limits before confirmation.
+
+Run `pnpm run server`, select **PB-03: Two Participants**, then press F5. Restart
+both development hosts after rebuilding. For installed testing, install the
+rebuilt `artifacts/pairbridge-0.0.1.vsix` on both laptops and reload VS Code.
+See [design coverage, verification and pending visual review](docs/figma-session-redesign.md).
+
+## PB-14 / PB-15 session UX baseline
 
 Open the **PairBridge icon → Session** to manage session actions, participants,
 pending requests and your own sharing. **Shared Files** stays focused on the
