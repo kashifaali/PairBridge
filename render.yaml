@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: pairbridge-relay
+    runtime: node
+    plan: free
+    branch: main
+    buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm --filter @pairbridge/server run compile
+    startCommand: node packages/server/out/main.js
+    healthCheckPath: /healthz
+    autoDeployTrigger: 'off'
+    envVars:
+      - key: NODE_VERSION
+        value: 24.22.1

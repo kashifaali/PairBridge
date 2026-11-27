@@ -4,9 +4,11 @@ import { SessionManager } from './sessionManager';
 import { MAX_FRAME_BYTES, REQUESTS_PER_WINDOW, REQUEST_WINDOW_MS } from '@pairbridge/protocol';
 
 export function createRelayServer() {
-	const http = createServer((_request, response) => {
-		response.writeHead(200, { 'Content-Type': 'text/plain' });
-		response.end('PairBridge PB-03 local relay\n');
+	const http = createServer((request, response) => {
+		const healthy = request.url === '/healthz';
+		const known = healthy || request.url === '/';
+		response.writeHead(known ? 200 : 404, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
+		response.end(healthy ? 'ok\n' : known ? 'PairBridge relay\n' : 'Not found\n');
 	});
 	const io = new Server(http, { maxHttpBufferSize: MAX_FRAME_BYTES, transports: ['websocket'],
 		allowRequest: (request, callback) => callback(null, !request.headers.origin) });

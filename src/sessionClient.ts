@@ -79,7 +79,7 @@ export class SessionClient extends EventEmitter<{
 		this.socket?.removeAllListeners();
 		this.socket?.disconnect();
 		this.serverUrl = endpoint.origin;
-		const socket = io(endpoint.origin, { transports: ['websocket'], reconnection: false, autoConnect: false, timeout: 5000, forceNew: true });
+		const socket = io(endpoint.origin, { transports: ['websocket'], reconnection: false, autoConnect: false, timeout: endpoint.protocol === 'https:' ? 90000 : 5000, forceNew: true });
 		this.socket = socket;
 		this.scopeEpoch += 1;
 		socket.on('pairbridge:message', (input: unknown) => {
