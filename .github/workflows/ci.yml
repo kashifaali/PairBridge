@@ -43,5 +43,5 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgtk-3-0 libnss3 libasound2t64 libgbm1
       - name: Run all native tests sequentially (no retries)
         run: xvfb-run -a -s '-screen 0 1920x1080x24' pnpm test
-      - name: Build private VSIX and verify installed bundle
+      - name: Build release VSIX and verify installed bundle
         run: xvfb-run -a -s '-screen 0 1920x1080x24' pnpm run test:package

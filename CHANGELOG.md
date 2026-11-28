@@ -1,9 +1,10 @@
-# Change Log
+# Changelog
 
-All notable changes to the "pairbridge" extension will be documented in this file.
+## 0.1.0 — 2026-11-28
 
-Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
-
-## [Unreleased]
-
-- Initial release
+- Prepare the first public Preview package under KashifAli.pairbridge.
+- Use the hosted HTTPS relay by default.
+- Support explicit join approval and independently reviewed sharing from both participants.
+- Browse shared folders and view live code in native read-only editor tabs.
+- Include session controls, recovery actions and safe diagnostics.
+- Include public usage instructions, privacy information and MIT license.

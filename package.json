@@ -1,8 +1,8 @@
 {
   "name": "pairbridge",
-  "displayName": "pairbridge",
-  "description": "PairBridge is a VS Code extension that lets developers view a teammate\u2019s live code, browse shared files, and copy snippets without leaving their editor. It aims to make debugging and collaboration easier, with permission-based editing planned for future releases.",
-  "version": "0.0.1",
+  "displayName": "PairBridge",
+  "description": "Share reviewed code folders with a teammate, browse live files, and copy snippets in native read-only VS Code editors.",
+  "version": "0.1.0",
   "engines": {
     "vscode": "^1.145.0"
   },
@@ -183,8 +183,8 @@
       "properties": {
         "pairbridge.serverUrl": {
           "type": "string",
-          "default": "http://127.0.0.1:43123",
-          "description": "Address of the PairBridge relay. PB-03 uses a locally started relay by default."
+          "default": "https://pairbridge-relay.onrender.com",
+          "description": "HTTPS address of the PairBridge relay. The hosted relay is used by default. A local relay can use http://127.0.0.1:43123."
         },
         "pairbridge.shareRoot": {
           "type": "string",
@@ -359,7 +359,7 @@
       {
         "view": "pairbridge.sharedFiles",
         "when": "pairbridge.sessionState == host || pairbridge.sessionState == member",
-        "contents": "No files shared yet.\nYour teammate’s shared files will appear here."
+        "contents": "No files shared yet.\nYour teammate\u2019s shared files will appear here."
       }
     ]
   },
@@ -382,8 +382,9 @@
     "test:regression": "pnpm run compile && node scripts/test-node.cjs regression && vscode-test --label regression --fail-zero",
     "check": "pnpm run typecheck && pnpm run lint && pnpm run test:node",
     "check:all": "pnpm run check && pnpm test",
-    "package:private": "pnpm run check && node scripts/package.cjs",
-    "test:package": "pnpm run package:private && node scripts/verify-package.cjs"
+    "package:private": "pnpm run package:release",
+    "test:package": "pnpm run package:release && node scripts/verify-package.cjs",
+    "package:release": "pnpm run check && node scripts/package.cjs"
   },
   "devDependencies": {
     "@pairbridge/server": "workspace:*",
@@ -407,5 +408,24 @@
   "dependencies": {
     "@pairbridge/protocol": "workspace:*",
     "socket.io-client": "^4.8.0"
-  }
+  },
+  "publisher": "KashifAli",
+  "preview": true,
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kashifaali/PairBridge.git"
+  },
+  "bugs": {
+    "url": "https://github.com/kashifaali/PairBridge/issues"
+  },
+  "homepage": "https://github.com/kashifaali/PairBridge#readme",
+  "keywords": [
+    "collaboration",
+    "code sharing",
+    "read-only",
+    "pair programming",
+    "remote debugging"
+  ]
 }

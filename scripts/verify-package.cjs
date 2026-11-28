@@ -53,14 +53,14 @@ async function main() {
   const vsix=join(root,'artifacts',`pairbridge-${release.version}.vsix`);
   const linux=process.platform==='linux'?['--no-sandbox','--ozone-platform=x11']:[];
   await command(cli,[...cliArgs,'--user-data-dir='+user,'--extensions-dir='+extensions,'--install-extension',vsix,'--force',...linux],cleanEnv());
-  const listed=await command(cli,[...cliArgs,'--user-data-dir='+user,'--extensions-dir='+extensions,'--list-extensions','--show-versions',...linux],cleanEnv());assert.ok(listed.includes(release.extensionId+'@'+release.version),listed);
+  const listed=await command(cli,[...cliArgs,'--user-data-dir='+user,'--extensions-dir='+extensions,'--list-extensions','--show-versions',...linux],cleanEnv());assert.ok(listed.toLowerCase().includes((release.extensionId+'@'+release.version).toLowerCase()),listed);
   // Copy the harness outside the checkout. PairBridge itself is installed, not loaded with --extensionDevelopmentPath.
   const harness=join(directory,'installed-test.cjs');await fs.copyFile(join(root,'scripts/installed-package-test.cjs'),harness);
-  await runTests({vscodeExecutablePath:editor,extensionDevelopmentPath:driver,extensionTestsPath:harness,extensionTestsEnv:{...cleanEnv(),ELECTRON_RUN_AS_NODE:undefined,NODE_OPTIONS:undefined,VSCODE_INSPECTOR_OPTIONS:undefined,VSCODE_IPC_HOOK_CLI:undefined,PAIRBRIDGE_INSTALLED_TEST:directory},launchArgs:['--user-data-dir='+user,'--extensions-dir='+extensions,'--skip-welcome','--skip-release-notes','--disable-gpu',...linux]});
+  await runTests({vscodeExecutablePath:editor,extensionDevelopmentPath:driver,extensionTestsPath:harness,extensionTestsEnv:{...cleanEnv(),ELECTRON_RUN_AS_NODE:undefined,NODE_OPTIONS:undefined,VSCODE_INSPECTOR_OPTIONS:undefined,VSCODE_IPC_HOOK_CLI:undefined,PAIRBRIDGE_INSTALLED_TEST:directory,PAIRBRIDGE_EXPECTED_ID:release.extensionId,PAIRBRIDGE_EXPECTED_VERSION:release.version},launchArgs:['--user-data-dir='+user,'--extensions-dir='+extensions,'--skip-welcome','--skip-release-notes','--disable-gpu',...linux]});
   const evidence=JSON.parse(await fs.readFile(join(directory,'installed-results.json'),'utf8'));
   assert.equal(evidence.passed,true);assert.equal(evidence.installedExtension,true);
   await fs.writeFile(join(root,'artifacts/installed-verification.json'),JSON.stringify({...evidence,relayStandalone:'passed: create/pending/denied-before-approval/approve/end/old invite denied',sha256:release.sha256,twoPhysicalLaptops:'pending manual verification'},null,2)+'\n');
-  console.log('Installed private package and standalone relay verification passed. Physical two-laptop gate remains pending.');
+  console.log('Installed release package and standalone relay verification passed. Physical two-laptop gate remains pending.');
  } finally {await fs.rm(directory,{recursive:true,force:true});}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

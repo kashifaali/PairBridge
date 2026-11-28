@@ -57,28 +57,30 @@ async function main() {
   await bundle('src/extension.ts',join(stage,'dist/extension.cjs'),['vscode',...optional]);
   await bundle('packages/server/src/main.ts',join(output,'pairbridge-relay.cjs'),optional);
   const sessionAssets = ['session.css','session.js','link.svg','more.svg','shield.svg','folder.svg','refresh.svg','copy.svg','chevron.svg','plus.svg'];
-  const packaged={...manifest,publisher:'kashifaali',displayName:'PairBridge',main:'./dist/extension.cjs',repository:{type:'git',url:'https://github.com/kashifaali/PairBridge.git'},files:['dist/extension.cjs','media/pairbridge.svg',...sessionAssets.map(name=>'media/session/'+name),'README.md','CHANGELOG.md','THIRD_PARTY_NOTICES.txt']};
+  const packaged={...manifest,main:'./dist/extension.cjs',repository:{type:'git',url:'https://github.com/kashifaali/PairBridge.git'},files:['dist/extension.cjs','media/pairbridge.svg','media/icon.png',...sessionAssets.map(name=>'media/session/'+name),'README.md','CHANGELOG.md','LICENSE','PRIVACY.md','THIRD_PARTY_NOTICES.txt']};
   for(const key of ['scripts','dependencies','devDependencies','overrides','packageManager']) { delete packaged[key]; }
   await fs.writeFile(join(stage,'package.json'),JSON.stringify(packaged,null,2));
   await fs.copyFile(join(root,'media/pairbridge.svg'),join(stage,'media/pairbridge.svg'));
+  await fs.copyFile(join(root,'media/icon.png'),join(stage,'media/icon.png'));
+  for(const name of ['LICENSE','PRIVACY.md']) { await fs.copyFile(join(root,name),join(stage,name)); }
   await fs.cp(join(root,'media/session'),join(stage,'media/session'),{recursive:true});
-  await fs.copyFile(join(root,'docs/pb-17-private-install.md'),join(stage,'README.md'));
+  await fs.copyFile(join(root,'README.md'),join(stage,'README.md'));
   await fs.copyFile(join(root,'CHANGELOG.md'),join(stage,'CHANGELOG.md'));
   const legal=[...notices].sort(([a],[b])=>a.localeCompare(b)).map(([,text])=>text).join('\n\n---\n\n');
   await fs.writeFile(join(stage,'THIRD_PARTY_NOTICES.txt'),legal); await fs.writeFile(join(output,'THIRD_PARTY_NOTICES.txt'),legal);
   const file=join(output,`pairbridge-${manifest.version}.vsix`);
-  // Private pilot artifact only. No license is invented; no Marketplace publish.
-  await createVSIX({cwd:stage,packagePath:file,dependencies:false,skipLicense:true});
+  // Build an uploadable bundle. Publishing is a separate authorized action.
+  await createVSIX({cwd:stage,packagePath:file,dependencies:false,skipLicense:false});
   const entries=await inspect(file);
-  const allowed=new Set(['extension/package.json','extension/readme.md','extension/changelog.md','extension/media/pairbridge.svg','extension/dist/extension.cjs','extension/THIRD_PARTY_NOTICES.txt','extension.vsixmanifest','[Content_Types].xml']);
+  const allowed=new Set(['extension/package.json','extension/readme.md','extension/changelog.md','extension/media/pairbridge.svg','extension/media/icon.png','extension/LICENSE.txt','extension/PRIVACY.md','extension/dist/extension.cjs','extension/THIRD_PARTY_NOTICES.txt','extension.vsixmanifest','[Content_Types].xml']);
   for (const name of sessionAssets) { allowed.add('extension/media/session/'+name); }
   for(const name of entries) { if(!allowed.has(name)) { throw Error('Unexpected archive entry: '+name); } }
   for(const name of allowed) { if(!entries.includes(name)) { throw Error('Missing package entry: '+name); } }
-  await fs.copyFile(join(root,'docs/pb-17-private-install.md'),join(output,'PAIRBRIDGE-SETUP.md'));
+  await fs.copyFile(join(root,'README.md'),join(output,'PAIRBRIDGE-SETUP.md'));
   const files=[`pairbridge-${manifest.version}.vsix`,'pairbridge-relay.cjs','PAIRBRIDGE-SETUP.md','THIRD_PARTY_NOTICES.txt'];
   const hashes={}; for(const name of files) { hashes[name]=createHash('sha256').update(await fs.readFile(join(output,name))).digest('hex'); }
-  await fs.writeFile(join(output,'release-manifest.json'),JSON.stringify({extensionId:'kashifaali.pairbridge',version:manifest.version,minimumVSCode:manifest.engines.vscode,relayNode:'24.x',sha256:hashes,archiveEntries:entries,twoLaptopGate:'pending manual verification'},null,2)+'\n');
-  console.log('Private artifacts ready in artifacts/. Archive allowlist and bundled dependency checks passed.');
+  await fs.writeFile(join(output,'release-manifest.json'),JSON.stringify({extensionId:manifest.publisher+'.'+manifest.name,version:manifest.version,minimumVSCode:manifest.engines.vscode,relayNode:'24.x',sha256:hashes,archiveEntries:entries,twoLaptopGate:'pending manual verification'},null,2)+'\n');
+  console.log('Release artifacts ready in artifacts/. Archive allowlist and bundled dependency checks passed.');
  } finally { await fs.rm(stage,{recursive:true,force:true}); }
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

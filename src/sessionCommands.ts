@@ -69,7 +69,7 @@ export function registerSessionCommands(context: vscode.ExtensionContext): void 
 	const connect = async () => {
 		if (client.state.kind !== 'idle') { throw new Error('Leave or end the current session before starting another.'); }
 		connecting = true; renderStatus();
-  try { await client.connect(vscode.workspace.getConfiguration('pairbridge').get<string>('serverUrl', 'http://127.0.0.1:43123')); } finally { connecting=false; renderStatus(); }
+  try { await client.connect(vscode.workspace.getConfiguration('pairbridge').get<string>('serverUrl', 'https://pairbridge-relay.onrender.com')); } finally { connecting=false; renderStatus(); }
 	};
 	const ensureScope = async () => {
 		if (sharing.reviewedScope) { return true; }
