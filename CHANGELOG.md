@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+- Add GitHub sign-in, discoverable usernames, session requests, and Recent Connections when Supabase identity is configured.
+- Start an authenticated session when both participants are ready after accepting a request.
+- Preserve invite-code sessions for existing clients.
+
 ## 0.1.0 — 2026-11-28
 
 - Prepare the first public Preview package under KashifAli.pairbridge.

@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { io, type Socket } from 'socket.io-client';
 import { matchesReply } from './responseValidation';
-import { parseServerMessage, sharedFileKey, type ClientMessage, type ServerMessage, type ErrorCode, type SharedFile, type SharedScope } from '@pairbridge/protocol';
+import { parseServerMessage, PAIRBRIDGE_HOSTED_RELAY, sharedFileKey, type ClientMessage, type ServerMessage, type ErrorCode, type SharedFile, type SharedScope } from '@pairbridge/protocol';
 
 export type TerminalReason = 'disconnected' | 'revoked' | 'left' | 'ended' | 'rejected';
 export type SessionState = { kind: 'idle'; reason?: TerminalReason }
@@ -28,6 +28,35 @@ export class SessionClient extends EventEmitter<{
 	disconnected: [string];
 }> {
 	private socket?: Socket;
+ private socketToken?: string;
+ private readyRequest?: string;
+ get identityConnected(): boolean { return !!this.socketToken && !!this.socket?.connected; }
+ resetIdentity(): void {
+  this.recovery = undefined; this.recovering = undefined; this.applicant = undefined;
+  this.readyRequest = undefined; this.disconnect(); this.socketToken = undefined;
+ }
+ async refreshIdentity(token: string): Promise<void> {
+  const socket = this.socket;
+  if (!socket?.connected || !this.socketToken) { return; }
+  const ok: unknown = await socket.timeout(5000).emitWithAck('pairbridge:identityRefresh', token);
+  if (ok !== true || this.socket !== socket || !socket.connected) { throw new Error('Relay authentication expired.'); }
+  this.socketToken = token;
+ }
+ async ready(requestId: string): Promise<unknown> {
+  const socket = this.socket;
+  if (!socket?.connected || !this.socketToken || this.state.kind !== 'idle') { throw new Error('Verified relay connection required.'); }
+  this.readyRequest = requestId;
+  this.applicant = undefined; this.recovery = undefined; this.recovering = undefined;
+  try {
+   const result: unknown = await socket.timeout(11000).emitWithAck('pairbridge:ready', requestId);
+   if (result !== 'waiting') { this.readyRequest = undefined; }
+   return result;
+  } catch (error) {
+   if (this.socket === socket) { this.readyRequest = undefined; this.disconnect(); }
+   throw error;
+  }
+ }
+
 	private serverUrl?: string;
 	get endpoint(): string | undefined { return this.serverUrl; }
 	private scopeEpoch = 0;
@@ -67,19 +96,22 @@ export class SessionClient extends EventEmitter<{
 	get state(): SessionState { return this.currentState; }
 	get pendingRequests(): ApprovalRequest[] { return [...this.pending.values()]; }
 
-	async connect(url: string): Promise<void> {
+	async connect(url: string, token?: string): Promise<void> {
 		const endpoint = new URL(url);
 		if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password
 			|| endpoint.pathname !== '/' || endpoint.search || endpoint.hash) {
 			throw new Error('PairBridge server URL must be an HTTP(S) origin, for example http://127.0.0.1:43123.');
 		}
 		if (endpoint.protocol === 'http:' && !['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)) { throw new Error('Use HTTPS/WSS for a non-loopback PairBridge relay.'); }
-		if (this.socket?.connected && this.serverUrl === endpoint.origin) { return; }
+		if (token && endpoint.origin !== PAIRBRIDGE_HOSTED_RELAY) { throw new Error('GitHub sessions use the hosted PairBridge relay.'); }
+  if (this.socket?.connected && this.serverUrl === endpoint.origin && token === this.socketToken) { return; }
 		if (this.state.kind !== 'idle') { throw new Error('Leave or end the current session before changing the relay.'); }
 		this.socket?.removeAllListeners();
 		this.socket?.disconnect();
 		this.serverUrl = endpoint.origin;
-		const socket = io(endpoint.origin, { transports: ['websocket'], reconnection: false, autoConnect: false, timeout: endpoint.protocol === 'https:' ? 90000 : 5000, forceNew: true });
+  this.socketToken = token;
+  this.readyRequest = undefined;
+		const socket = io(endpoint.origin, { transports: ['websocket'], reconnection: false, autoConnect: false, timeout: endpoint.protocol === 'https:' ? 90000 : 5000, forceNew: true, auth: token ? { accessToken: token } : undefined });
 		this.socket = socket;
 		this.scopeEpoch += 1;
 		socket.on('pairbridge:message', (input: unknown) => {
@@ -91,6 +123,7 @@ export class SessionClient extends EventEmitter<{
 		});
 		socket.on('disconnect', reason => {
    if (this.socket !== socket) { return; }
+   this.readyRequest = undefined;
    const state = this.state;
    if (state.kind === 'member' && this.applicant && this.serverUrl) { this.recovery = { endpoint: this.serverUrl, sessionId: state.sessionId, ...this.applicant }; }
    // Keep an explicit leave/revoke/end reason if transport closes afterwards.
@@ -182,6 +215,15 @@ export class SessionClient extends EventEmitter<{
 	private accept(message: ServerMessage, acknowledgement = false): void {
 		const state = this.currentState;
 		switch (message.type) {
+   case 'session.connected': {
+    if (!this.identityConnected || state.kind !== 'idle' || this.readyRequest !== message.requestId) { return; }
+    this.readyRequest = undefined;
+    const { sessionId, participantId, hostId, peerId, peerName } = message.payload;
+    this.participant = { participantId: peerId, displayName: peerName };
+    this.setState(participantId === hostId ? { kind: 'host', sessionId, participantId, inviteCode: '' }
+     : { kind: 'member', sessionId, participantId, hostId });
+    break;
+   }
 			case 'session.created':
 				if (!acknowledgement || state.kind !== 'idle') { return; }
 				this.setState({ kind: 'host', sessionId: message.payload.sessionId, participantId: message.payload.participantId, inviteCode: message.payload.inviteCode }); break;

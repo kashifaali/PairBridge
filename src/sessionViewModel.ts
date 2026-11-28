@@ -1,3 +1,4 @@
+import type { ConnectionsModel } from './connections';
 import type { SessionState } from './sessionClient';
 import type { SessionAction } from './sessionActions';
 import { sessionPresentation } from './sessionPresentation';
@@ -13,6 +14,7 @@ export interface SessionViewModel {
  requests: { joinRequestId: string; displayName: string }[];
  peer?: string;
  canReconnect: boolean;
+ connections?: ConnectionsModel;
 }
 export function sessionViewModel(input: Omit<SessionViewModel, 'title' | 'detail'>): SessionViewModel {
  return { ...input, ...sessionPresentation(input.state, input.connecting) };
@@ -21,9 +23,12 @@ export function escapeHtml(value: string): string {
  return value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!);
 }
 // The webview is a presentation surface, never a source of command authority.
-export function permittedViewAction(action: unknown, model: SessionViewModel): action is SessionAction | 'stopSharingFolder' | 'browseSharedFiles' | 'showDiagnostics' | 'clearDiagnostics' | 'manageSession' {
+export function permittedViewAction(action: unknown, model: SessionViewModel): action is string {
  if (action === 'showDiagnostics' || action === 'clearDiagnostics') { return true; }
  if (model.busy || model.connecting) { return false; }
+ if (typeof action === 'string' && [
+  'githubSignIn','githubSignOut','githubSearch','githubRequest','githubAccept','githubDecline','githubCancel','githubReady','githubStopWaiting'
+ ].includes(action)) { return !!model.connections && !model.connections.busy; }
  if (action === 'manageSession') { return true; }
  if (action === 'stopSharingFolder') { return !!model.folder && ['host', 'member'].includes(model.state.kind); }
  if (action === 'browseSharedFiles') { return ['host', 'member'].includes(model.state.kind); }

@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { DiagnosticBuffer } from './diagnostics';
 import { SessionView } from './sessionView';
+import { Connections, connectionActions } from './connections';
 import { sessionViewModel } from './sessionViewModel';
 import { basename } from 'node:path';
 import { actionLabels, sessionPresentation } from './sessionPresentation';
@@ -248,12 +249,19 @@ export function registerSessionCommands(context: vscode.ExtensionContext): void 
    finally { busy = false; renderStatus(); }
   })
  );
+ const connections = new Connections(context, client, renderStatus);
+ context.subscriptions.push(connections);
  sessionView = new SessionView(context.extensionUri, () => sessionViewModel({
   state: client.state, busy, connecting, actions: [...allowed()],
   folder: sharing.reviewedScope ? basename(sharing.reviewedScope.root) : undefined,
-  requests: client.pendingRequests, peer: client.approvedParticipant?.displayName, canReconnect: client.canReconnect
+  requests: client.pendingRequests, peer: client.approvedParticipant?.displayName, canReconnect: client.canReconnect,
+  connections: connections.model
  }), async (action,input) => {
-  try { await vscode.commands.executeCommand('pairbridge.' + action,input); } catch (error) { report(error); }
+  try {
+   const connectionAction = connectionActions.find(candidate => candidate === action);
+   if (connectionAction) { await connections.execute(connectionAction, input); }
+   else { await vscode.commands.executeCommand('pairbridge.' + action,input); }
+  } catch (error) { report(error); }
  });
  context.subscriptions.push(sessionView, vscode.window.registerWebviewViewProvider('pairbridge.session',sessionView),
   vscode.commands.registerCommand('pairbridge.manageSession',async()=>{

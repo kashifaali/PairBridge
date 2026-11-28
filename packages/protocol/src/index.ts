@@ -138,7 +138,15 @@ export const clientMessageSchema = z.discriminatedUnion('type', [
 	documentSnapshotSchema
 ]);
 
+export const PAIRBRIDGE_HOSTED_RELAY = 'https://pairbridge-relay.onrender.com';
+export function isUuid(input: unknown): input is string {
+ return typeof input === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input);
+}
+
 export const serverMessageSchema = z.discriminatedUnion('type', [
+ z.strictObject({ ...envelope, type: z.literal('session.connected'), payload: z.strictObject({
+  ...membership, peerId: idSchema, peerName: z.string().min(1).max(80)
+ }) }),
  treeChangedSchema, z.strictObject({ ...envelope, type: z.literal('file.relocated'), payload: relocationPayload }),
  z.strictObject({ ...envelope, type: z.literal('scope.available'), payload: sharedScopeSchema }),
  z.strictObject({ ...envelope, type: z.literal('scope.unavailable'), payload: z.strictObject(sourceScope) }),

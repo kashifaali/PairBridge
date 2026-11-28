@@ -13,7 +13,8 @@ export function availableSessionActions(state: SessionState, files: {
 	if (state.kind === 'idle') { actions.add('startSession'); actions.add('joinSession'); if (files.reconnectable) { actions.add('reconnectSession'); } return actions; }
 	if (state.kind === 'pending') { actions.add('cancelJoin'); return actions; }
 	if (state.kind === 'host') {
-		actions.add('copyInviteCode'); actions.add('refreshInvite'); actions.add('endSession'); if (files.participant) { actions.add('revokeParticipant'); }
+		if (state.inviteCode) { actions.add('copyInviteCode'); actions.add('refreshInvite'); }
+  actions.add('endSession'); if (files.participant) { actions.add('revokeParticipant'); }
 		if (files.pendingRequests) { actions.add('reviewJoinRequests'); }
 	} else { actions.add('leaveSession'); }
 	actions.add('configureSharing');

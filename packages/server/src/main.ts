@@ -1,4 +1,5 @@
 import { createRelayServer } from './relay';
+import { identityConfig, identityService } from './identity';
 
 const hosted = process.env.RENDER === 'true';
 const portVariable = hosted ? 'PORT' : 'PAIRBRIDGE_PORT';
@@ -6,7 +7,8 @@ const port = Number(process.env[portVariable] ?? (hosted ? 10000 : 43123));
 
 async function main(): Promise<void> {
 	if (!Number.isInteger(port) || port < 1 || port > 65535) { throw new Error('Invalid port.'); }
-	const relay = createRelayServer();
+	const config = identityConfig(process.env);
+	const relay = createRelayServer(config ? identityService(config) : undefined);
 	const url = await relay.listen(port, hosted ? '0.0.0.0' : '127.0.0.1');
 	console.log(`PairBridge relay listening at ${url}`);
 	console.log('Approved participants can browse independently reviewed folders read-only.');

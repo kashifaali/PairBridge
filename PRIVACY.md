@@ -1,12 +1,18 @@
 # PairBridge privacy information
 
-Effective November 28, 2026. This describes PairBridge 0.1.0 Preview.
+Effective November 28, 2026. This describes PairBridge Preview.
 
 ## Shared data
 
 Starting or joining a session sends your chosen display name and session messages to the configured relay. After approval, reviewed sharing can send folder labels, relative file names, directory listings, language identifiers, file content and unsaved editor changes to the relay and the approved peer. Invite codes grant the ability to request access. Keep them private.
 
 Each participant chooses their own folder. Exclusion rules reduce accidental sharing of known sensitive files. Review the folder and content yourself before sharing. Previously copied text can remain with a participant after access is withdrawn.
+
+## Optional GitHub sign-in
+
+When GitHub sign-in is enabled, Supabase Auth handles OAuth. PairBridge stores the Supabase user identifier, GitHub provider identifier, username, avatar URL, discoverability, session requests, recent connection records, and a last-seen timestamp in Supabase PostgreSQL. Search shows discoverable usernames and avatars to signed-in users. Request and connection history is visible to the two account holders. Supabase manages its own authentication records. The extension stores Supabase session credentials in VS Code SecretStorage and clears them on sign-out.
+
+PairBridge application tables do not store source files, live invite codes, or credentials. Signed-in users can use invite-code sessions separately from username requests. See https://supabase.com/privacy.
 
 ## Relay and transport
 

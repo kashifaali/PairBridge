@@ -16,6 +16,7 @@ interface Session {
 	shares: Map<string, SharedDocument>;
 	id: string;
 	inviteCode: string;
+	direct?: boolean;
 	inviteExpiresAt: number;
 	scopes: Map<string, { id: string; rules: SharingRules; browse?: boolean; label?: string }>;
 	hostConnectionId: string;
@@ -36,7 +37,41 @@ export class SessionManager {
 	private readonly invites = new Map<string, string>();
 	private readonly routed = new Map<string, RoutedRead>();
 	private readonly failedJoins = new Map<string, { start: number; count: number }>();
-	constructor(private readonly now: () => number = Date.now) {}
+ private readonly reserved = new Set<string>();
+ constructor(private readonly now: () => number = Date.now) {}
+
+ isIdle(connectionId: string): boolean {
+  const peer = this.peers.get(connectionId);
+  return !!peer && !peer.membership;
+ }
+ reservePair(host: string, guest: string): boolean {
+  if (host === guest || !this.isIdle(host) || !this.isIdle(guest) || this.reserved.has(host) || this.reserved.has(guest)
+   || this.sessions.size + this.reserved.size / 2 >= 100) { return false; }
+  this.reserved.add(host); this.reserved.add(guest);
+  return true;
+ }
+ releasePair(host: string, guest: string): void {
+  this.reserved.delete(host); this.reserved.delete(guest);
+ }
+ startPair(requestId: string, hostConnectionId: string, guestConnectionId: string, names: { requester: string; recipient: string }): void {
+  const host = this.peers.get(hostConnectionId), guest = this.peers.get(guestConnectionId);
+  if (!host || !guest || !this.reserved.has(hostConnectionId) || !this.reserved.has(guestConnectionId)
+   || host.membership || guest.membership) { throw new Error('Participants are not ready.'); }
+  const id = randomUUID();
+  this.sessions.set(id, { id, direct: true, inviteCode: '', inviteExpiresAt: 0, hostConnectionId, guestConnectionId,
+   pending: new Map(), shares: new Map(), scopes: new Map() });
+  host.membership = { kind: 'host', sessionId: id };
+  guest.membership = { kind: 'member', sessionId: id };
+  host.displayName = names.requester;
+  guest.displayName = names.recipient;
+  for (const [peer, other] of [[host,guest],[guest,host]]) {
+   peer.send({ protocolVersion: PROTOCOL_VERSION, requestId, type: 'session.connected', payload: {
+    sessionId: id, participantId: peer.participantId, hostId: host.participantId,
+    peerId: other.participantId, peerName: other.displayName!
+   } });
+  }
+ }
+
 
 	connect(connectionId: string, send: Peer['send'], address = connectionId): void {
 		if (this.peers.has(connectionId)) {
@@ -63,10 +98,10 @@ export class SessionManager {
 
 		switch (message.type) {
 			case 'session.create': {
-				if (peer.membership) {
+				if (peer.membership || this.reserved.has(connectionId)) {
 					return this.error(requestId, 'ALREADY_IN_SESSION', 'Leave or end your current session first.');
 				}
-				if (this.sessions.size >= 100) {
+				if (this.sessions.size + this.reserved.size / 2 >= 100) {
 					return this.error(requestId, 'SESSION_FULL', 'Relay session capacity reached.');
 				}
 				peer.displayName = message.payload.displayName;
@@ -78,7 +113,7 @@ export class SessionManager {
 				return reply('session.created', { sessionId: id, participantId: peer.participantId, hostId: peer.participantId, inviteCode });
 			}
 			case 'session.joinRequest': {
-				if (peer.membership) {
+				if (peer.membership || this.reserved.has(connectionId)) {
 					return this.error(requestId, 'ALREADY_IN_SESSION', 'Leave or end your current session first.');
 				}
 				const failures = this.failedJoins.get(peer.address);
@@ -182,6 +217,7 @@ export class SessionManager {
 			case 'session.refreshInvite': {
 				const access = this.authorize(peer, message.payload.sessionId, requestId, true);
 				if ('type' in access) { return access; }
+    if (access.direct) { return this.error(requestId, 'NOT_AUTHORIZED', 'GitHub sessions require a fresh request.'); }
 				this.invites.delete(access.inviteCode);
 				access.inviteCode = randomBytes(16).toString('hex'); access.inviteExpiresAt = this.now() + INVITE_TTL_MS;
 				this.invites.set(access.inviteCode, access.id);
@@ -437,6 +473,7 @@ export class SessionManager {
 			}
 		}
 		this.peers.delete(connectionId);
+		this.reserved.delete(connectionId);
 	}
 
 	private authorize(peer: Peer, sessionId: string, requestId: string, hostOnly = false): Session | ServerMessage {

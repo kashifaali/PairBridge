@@ -3,8 +3,16 @@ import { Server } from 'socket.io';
 import { SessionManager } from './sessionManager';
 import { MAX_FRAME_BYTES, REQUESTS_PER_WINDOW, REQUEST_WINDOW_MS } from '@pairbridge/protocol';
 
-export function createRelayServer() {
+import type { IdentityService, VerifiedIdentity } from './identity';
+import { registerReadySessions } from './readySessions';
+
+export function createRelayServer(identity?: IdentityService) {
 	const http = createServer((request, response) => {
+  if (request.method === 'GET' && request.url === '/identity/config' && identity) {
+   response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+   response.end(JSON.stringify(identity.publicConfig));
+   return;
+  }
 		const healthy = request.url === '/healthz';
 		const known = healthy || request.url === '/';
 		response.writeHead(known ? 200 : 404, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
@@ -16,6 +24,7 @@ export function createRelayServer() {
 	io.use((_socket, next) => {
 		next(io.sockets.sockets.size >= 200 ? new Error('Relay connection capacity reached.') : undefined);
 	});
+	registerReadySessions(io, identity, sessions);
 	io.on('connection', socket => {
 		sessions.connect(socket.id, message => socket.emit('pairbridge:message', message), socket.handshake.address);
 		let windowStart = Date.now();
@@ -23,6 +32,8 @@ export function createRelayServer() {
 		socket.on('pairbridge:request', async (input: unknown, acknowledge: unknown) => {
 			if (Date.now() - windowStart >= REQUEST_WINDOW_MS) { windowStart = Date.now(); requests = 0; }
 			if (++requests > REQUESTS_PER_WINDOW) { socket.disconnect(true); return; }
+   const user = socket.data.identity as VerifiedIdentity | undefined;
+   if (user && user.expiresAt <= Date.now()) { socket.disconnect(true); return; }
 			if (typeof acknowledge !== 'function') { return; }
    try {
     const response = await sessions.request(socket.id, input);
