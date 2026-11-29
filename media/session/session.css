@@ -34,6 +34,7 @@ section { border-top: 1px solid var(--vscode-widget-border, var(--vscode-sideBar
 .person { display: flex; min-height: 32px; align-items: center; gap: 8px; }
 .avatar,.badge { background: var(--vscode-list-inactiveSelectionBackground); border-radius: 4px; padding: 3px 8px; font-size: 11px; }
 .avatar { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; font-size: 10px; color: var(--vscode-textLink-foreground); flex-shrink: 0; }
+img.avatar { display: block; padding: 0; object-fit: cover; }
 .name { overflow-wrap: anywhere; min-width: 0; }
 .success,.good { color: var(--vscode-testing-iconPassed, var(--vscode-foreground)); }
 .warning { color: var(--vscode-editorWarning-foreground); }

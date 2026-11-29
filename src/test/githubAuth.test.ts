@@ -55,8 +55,13 @@ suite('GitHub authentication flow', () => {
    assert.equal(launched?.searchParams.get('code_challenge_method'),'s256');
    const callback = new URL(launched!.searchParams.get('redirect_to')!);
    assert.equal(callback.protocol,vscode.env.uriScheme+':');
+   const browserUri = vscode.Uri.parse(launched!.href);
+   const browserUrl = new URL(encodeURI(browserUri.toString(true)));
+   assert.equal(browserUrl.searchParams.get('redirect_to'),callback.href);
+   assert.match(callback.pathname,/^\/auth\/callback\/[A-Za-z0-9_-]{32}$/);
    const invalid = new URL(callback);
-   invalid.searchParams.set('pairbridge','forged'); invalid.searchParams.set('code','fake-auth-code');
+   invalid.pathname = '/auth/callback/' + 'A'.repeat(32);
+   invalid.searchParams.set('code','fake-auth-code');
    await assert.rejects(flow.callback(vscode.Uri.parse(invalid.href)),/expired/);
    assert.equal(exchanged,0);
    callback.searchParams.set('code','fake-auth-code');

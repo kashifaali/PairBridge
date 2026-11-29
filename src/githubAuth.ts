@@ -86,21 +86,21 @@ export class GitHubAuth implements vscode.Disposable {
   const verifier = randomBytes(48).toString('base64url');
   const nonce = randomBytes(24).toString('base64url');
   const challenge = createHash('sha256').update(verifier).digest('base64url');
-  const callback = vscode.Uri.parse(`${vscode.env.uriScheme}://${this.context.extension.id}/auth/callback`);
-  const redirect = callback.with({ query: 'pairbridge=' + nonce });
+  // The desktop browser opener re-encodes '?' inside a nested redirect URL.
+  const redirect = `${vscode.env.uriScheme}://${this.context.extension.id.toLowerCase()}/auth/callback/${nonce}`;
   const authorization = new URL(config.url + '/auth/v1/authorize');
-  authorization.search = new URLSearchParams({ provider: 'github', redirect_to: redirect.toString(true),
+  authorization.search = new URLSearchParams({ provider: 'github', redirect_to: redirect,
    code_challenge: challenge, code_challenge_method: 's256' }).toString();
   if (generation !== this.generation) { return; }
   this.pending = { config, verifier, nonce, expiresAt: Date.now() + 5 * 60_000 };
   if (!await this.openExternal(vscode.Uri.parse(authorization.href))) { this.pending = undefined; throw new Error('Could not open GitHub sign-in.'); }
  }
  async callback(uri: vscode.Uri): Promise<void> {
-  if (uri.path !== '/auth/callback' || uri.authority.toLowerCase() !== this.context.extension.id.toLowerCase()) { return; }
+  if (!/^\/auth\/callback\/[A-Za-z0-9_-]{32}$/.test(uri.path) || uri.authority.toLowerCase() !== this.context.extension.id.toLowerCase()) { return; }
   const generation = this.generation;
   const query = new URLSearchParams(uri.query);
   const pending = this.pending;
-  if (!pending || pending.expiresAt < Date.now() || query.get('pairbridge') !== pending.nonce) { throw new Error('GitHub sign-in expired. Start it again from PairBridge.'); }
+  if (!pending || pending.expiresAt < Date.now() || uri.path !== '/auth/callback/' + pending.nonce) { throw new Error('GitHub sign-in expired. Start it again from PairBridge.'); }
   this.pending = undefined;
   const code = query.get('code');
   if (!code || code.length > 512 || query.has('error')) { throw new Error('GitHub sign-in was cancelled or failed.'); }

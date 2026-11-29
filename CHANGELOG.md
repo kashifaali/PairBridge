@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- Preserve the one-time GitHub OAuth callback state when VS Code opens the browser.
+- Display circular GitHub avatars in the profile and teammate search.
+
 ## 0.1.1
 
 - Add GitHub sign-in, discoverable usernames, session requests, and Recent Connections when Supabase identity is configured.

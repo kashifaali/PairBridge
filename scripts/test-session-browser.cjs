@@ -66,7 +66,9 @@ async function main() {
   await render({...base,busy:true},review);assert.equal(await evaluate('document.querySelector(' + JSON.stringify('[data-action="review:confirm"]') + ').disabled'),false);
   await click('[data-action="review:confirm"]');assert.equal((await last()).choice,'confirm');
   const member={...base,state:{kind:'member'},title:'Session active · Participant',actions:['configureSharing','leaveSession']};
-  const scenes=[['idle',base],['host',{...host,requests:[]}],['participant',member],['waiting',pendingModel],['approval',host],['disconnected',{...base,state:{kind:'idle',reason:'disconnected'},title:'Disconnected · content unavailable',detail:'Reconnect with fresh approval.',canReconnect:true,actions:['startSession','joinSession','reconnectSession']}]];
+  const photo = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><rect width="60" height="40" fill="gold"/></svg>');
+  const signedIn = {...base,connections:{busy:false,profile:{username:'alice',avatar_url:photo},profiles:[{user_id:'bob',username:'bob',avatar_url:photo}]}};
+  const scenes=[['idle',base],['host',{...host,requests:[]}],['participant',member],['waiting',pendingModel],['approval',host],['disconnected',{...base,state:{kind:'idle',reason:'disconnected'},title:'Disconnected · content unavailable',detail:'Reconnect with fresh approval.',canReconnect:true,actions:['startSession','joinSession','reconnectSession']}],['github-profile',signedIn]];
   for(const theme of ['dark','light','high-contrast']) {
    await evaluate(`document.body.className='vscode-${theme}';document.documentElement.style.cssText=${JSON.stringify('--vscode-font-family:Ubuntu,Arial,sans-serif;--vscode-foreground:#e8ebef;--vscode-sideBar-background:#181b20;--vscode-descriptionForeground:#abb4c2;--vscode-editorWidget-background:#20242b;--vscode-widget-border:#333a45;--vscode-button-background:#2875d5;--vscode-button-foreground:#fff;--vscode-button-secondaryBackground:#20242b;--vscode-button-secondaryForeground:#e8ebef;--vscode-textLink-foreground:#7ab4ff;--vscode-list-inactiveSelectionBackground:#243b58;--vscode-input-background:#101215;--vscode-input-foreground:#e8ebef;--vscode-focusBorder:#7ab4ff;--vscode-testing-iconPassed:#7dddb5;--vscode-errorForeground:#f4a1a1;--vscode-editorWarning-foreground:#f0cb82;--vscode-contrastBorder:#fff')};`);
    if(theme==='light'){await evaluate(`document.documentElement.style.setProperty('--vscode-foreground','#202020');document.documentElement.style.setProperty('--vscode-sideBar-background','#f3f3f3');document.documentElement.style.setProperty('--vscode-editorWidget-background','#fff');document.documentElement.style.setProperty('--vscode-descriptionForeground','#555');`);}
@@ -76,6 +78,13 @@ async function main() {
      await render(model);
      assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'),`${name} overflows at ${width}/${theme}`);
      await evaluate('Promise.all([...document.images].map(img=>img.decode()))');
+     if(name==='github-profile') {
+      const photos = await evaluate(`[...document.querySelectorAll('img.avatar')].map(img => {
+       const style = getComputedStyle(img), {width,height} = img.getBoundingClientRect();
+       return {width,height,padding:style.padding,radius:style.borderRadius,fit:style.objectFit};
+      })`);
+      assert.deepEqual(photos, Array(2).fill({width:28,height:28,padding:'0px',radius:'50%',fit:'cover'}));
+     }
      if(width===336&&theme==='dark') {const shot=await send('Page.captureScreenshot',{format:'png'});await fs.writeFile(path.join(output,name+'.png'),Buffer.from(shot.data,'base64'));}
     }
     await render({...base,busy:true},review);assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'));
@@ -120,7 +129,7 @@ async function main() {
    assert.ok(welcome.contents.startsWith('No files shared yet.'));
    assert.ok(!welcome.contents.includes('command:'));
   }
-  console.log('PASS: join/cancel/approval, escaping, keyboard navigation, management, 42 scene/theme/width layouts, real logo, empty placeholders, policy popover, unavailable actions and fixed review buttons across 9 narrow/short viewports. Screenshots: '+output);
+  console.log('PASS: join/cancel/approval, escaping, keyboard navigation, management, 42 scene/theme/width layouts, round GitHub avatars, real logo, empty placeholders, policy popover, unavailable actions and fixed review buttons across 9 narrow/short viewports. Screenshots: '+output);
  } finally {socket?.close();browser.kill('SIGTERM');await new Promise(resolve=>server.close(resolve));}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

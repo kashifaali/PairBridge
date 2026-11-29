@@ -2,7 +2,7 @@
   "name": "pairbridge",
   "displayName": "PairBridge",
   "description": "Share reviewed code folders with a teammate, browse live files, and copy snippets in native read-only VS Code editors.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "engines": {
     "vscode": "^1.145.0"
   },
