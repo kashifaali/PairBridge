@@ -18,7 +18,7 @@ const guidance: Partial<Record<DiagnosticCode, [string, string]>> = {
  SESSION_FULL: ['The session or file limit was reached.', 'Close shared tabs or stop a selected share, then retry.'],
  REVISION_MISMATCH: ['The file revision changed.', 'Refresh Shared Files and reopen the current file.'],
  RELAY_UNAVAILABLE: ['Cannot reach the PairBridge relay. No session was started.', 'Start the relay with node pairbridge-relay.cjs (or pnpm run server in the source project), keep its terminal open, and check PairBridge: Server URL.'],
- CONNECTION_LOST: ['Connection closed. Shared content is unavailable.', 'Reconnect and request approval, or start/join a new session.'],
+ CONNECTION_LOST: ['Connection closed. Shared content is unavailable.', 'Reconnect if available, or start/join a new session.'],
  REQUEST_TIMEOUT: ['The relay did not acknowledge the action. Its result is unknown.', 'Reconnect and check session status before trying again.'],
  ACTION_FAILED: ['PairBridge could not complete the action.', 'Check your session and reviewed folder, then retry.'],
  INVALID_MESSAGE: ['An invalid relay response was rejected.', 'Restart matching relay and extension versions, then join again.'],
@@ -42,7 +42,7 @@ export function describeFailure(error: unknown): Failure {
   else if (/excluded/i.test(message)) { code = 'EXCLUDED_FILE'; }
   else if (/binary|unsupported/i.test(message)) { code = 'UNSUPPORTED_FILE'; }
   else if (/invalid.*response/i.test(message)) { code = 'INVALID_MESSAGE'; }
-  else if (/scope|review|outside|identity changed/i.test(message)) { code = 'SCOPE_CHANGED'; }
+  else if (/scope|review|outside|identity changed|EACCES|ENOENT|EPERM/i.test(message)) { code = 'SCOPE_CHANGED'; }
  }
  const [message, next] = guidance[code]!;
  return { code, message, next };

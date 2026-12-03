@@ -75,3 +75,16 @@ input { width: 100%; min-width: 0; min-height: 36px; background: var(--vscode-in
 body.vscode-light .icon,body.vscode-light .brand-logo { filter: brightness(.4); }
 body.vscode-high-contrast .card,body.vscode-high-contrast-light .card,body.vscode-high-contrast button,body.vscode-high-contrast-light button { border-color: var(--vscode-contrastBorder); }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto; } }
+
+.search-field { position: relative; }
+.search-field input { width: 100%; padding-inline-end: 34px; }
+.search-field button { position: absolute; inset-inline-end: 4px; top: 50%; transform: translateY(-50%); }
+.avatar-wrap { position: relative; display: inline-flex; flex: none; }
+.online-dot { position: absolute; inset-inline-end: -1px; bottom: -1px; width: 9px; height: 9px; border: 1px solid var(--vscode-sideBar-background); border-radius: 50%; background: var(--vscode-testing-iconPassed, #299764); }
+.profile-name { min-width: 0; }
+.profile-name > strong, .profile-name > span:not(.avatar-wrap) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-controls { flex: none; gap: 3px; }
+.requests-popover { inset: 54px 10px auto; width: auto; max-height: min(350px, 75vh); margin: 0; overflow: auto; padding: 10px; color: inherit; background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background)); border: 1px solid var(--vscode-widget-border, var(--vscode-button-border, #777)); border-radius: 6px; }
+.requests-popover .card { margin-block: 8px 0; }
+#requests-toggle { position: relative; overflow: visible; }
+.request-count { position: absolute; top: -3px; inset-inline-end: -5px; min-width: 14px; padding: 0 3px; border-radius: 9px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); font-size: 9px; line-height: 14px; }

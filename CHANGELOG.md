@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- Join with a private six-digit invite and use your GitHub username and avatar when signed in.
+- Show online teammates, move session requests into the profile menu, and keep session exit in the header.
+- Keep folder confirmation available across sidebar refreshes for either participant.
+- Allow approved, read-only Codex access to a teammate's shared files on supported desktops.
+- Package the Marketplace release without the Preview badge.
+
 ## 0.1.2
 
 - Preserve the one-time GitHub OAuth callback state when VS Code opens the browser.

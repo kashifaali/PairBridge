@@ -30,3 +30,10 @@ PAIRBRIDGE_PGLITE_MODULE=/absolute/path/to/node_modules/@electric-sql/pglite/dis
 ```
 
 A real Supabase project and two GitHub accounts are required to verify the hosted OAuth callback and full desktop flow.
+
+
+## Presence and invite sessions in 0.2.0
+
+Apply the `pairbridge_profile_presence` migration after the existing GitHub connections migration. The sidebar reads online flags from the existing private heartbeat table. Closing PairBridge or signing out stops heartbeats and the profile goes offline when the 50-second lease expires.
+
+Deploy the updated relay before distributing the 0.2.0 VSIX. Starting a new invite session in 0.2.0 uses six-digit direct joins. Both participants should update to 0.2.0 to use the new invite flow. GitHub connection requests still require the recipient to accept and both sides to choose Ready.

@@ -283,3 +283,91 @@ test('leave/revoke clears owned content and subscriptions; a new applicant recei
 	f.approve(f.join('other'));
 	assert.ok(!f.inbox.get('other')!.some(message => message.type === 'file.available' && message.payload.ownerId === guestFile.ownerId));
 });
+
+test('Codex requires the exact approved viewer and cancels pending routes when the owner revokes', async () => {
+ const f = fixture();
+ const ownerId = f.created.payload.hostId;
+ const scopeId = 'codex_scope';
+ const scope = { sessionId: f.sessionId, scopeId, ownerId };
+ assert.equal(f.send('host', 'scope.set', { sessionId: f.sessionId, scopeId, rules: defaultSharingRules, browse: true }).type, 'scope.ready');
+ const list = (viewer: string, codex = true) => f.manager.request(viewer, { protocolVersion: 2, requestId: randomUUID(), type: 'tree.list',
+  payload: { ...scope, directoryId: 'root', cursor: 0, ...(codex ? { purpose: 'codex' } : {}) } });
+ const joinId = f.join();
+ expectError(await list('guest'), 'APPROVAL_REQUIRED');
+ expectError(await list('outsider'), 'NOT_AUTHORIZED');
+ const approved = f.approve(joinId);
+ assert.equal(approved.type, 'session.approved');
+ if (approved.type !== 'session.approved') { throw new Error('Guest not approved'); }
+ const consent = { ...scope, viewerId: approved.payload.participantId, grantId: 'grant_one' };
+ expectError(await list('guest'), 'NOT_AUTHORIZED');
+ expectError(f.send('host', 'codex.grant', { ...consent, viewerId: 'wrong_teammate' }), 'NOT_AUTHORIZED');
+ expectError(f.send('guest', 'codex.grant', consent), 'SCOPE_CHANGED');
+ assert.equal(f.send('host', 'codex.grant', consent).type, 'codex.grantChanged');
+
+ const human = list('guest', false);
+ const humanRequest = f.inbox.get('host')!.at(-1);
+ assert.ok(humanRequest?.type === 'source.request');
+ assert.equal(humanRequest.payload.grantId, undefined);
+ const complete = (requestId: string) => f.manager.request('host', { protocolVersion: 2, requestId, type: 'source.result',
+  payload: { sessionId: f.sessionId, scopeId, result: { kind: 'tree', page: { ...scope, directoryId: 'root', cursor: 0, entries: [] } } } });
+ assert.equal((await complete(humanRequest.requestId)).type, 'source.accepted');
+ assert.equal((await human).type, 'tree.entries');
+
+ const pending = list('guest');
+ const agentRequest = f.inbox.get('host')!.at(-1);
+ assert.ok(agentRequest?.type === 'source.request');
+ assert.equal(agentRequest.payload.grantId, 'grant_one');
+ const revoked = f.send('host', 'codex.grant', { ...scope, viewerId: null, grantId: null });
+ assert.equal(revoked.type, 'codex.grantChanged');
+ expectError(await pending, 'SCOPE_CHANGED');
+ expectError(await complete(agentRequest.requestId), 'REQUEST_NOT_FOUND');
+ expectError(await list('guest'), 'NOT_AUTHORIZED');
+
+ assert.equal(f.send('host', 'codex.grant', consent).type, 'codex.grantChanged');
+ assert.equal(f.send('guest', 'session.leave', { sessionId: f.sessionId }).type, 'session.left');
+ assert.equal(f.approve(f.join('other')).type, 'session.approved');
+ expectError(await list('other'), 'NOT_AUTHORIZED');
+});
+
+test('six-digit invitations expire, can only admit one participant, and never grant a legacy join', () => {
+ let now = 10000;
+ const manager = new SessionManager(() => now);
+ const inbox = new Map<string, ServerMessage[]>();
+ for (const peer of ['host','guest','other','returning','legacy']) {
+  const messages: ServerMessage[] = [];
+  inbox.set(peer, messages);
+  manager.connect(peer, message => messages.push(serverMessageSchema.parse(message)));
+ }
+ const send = (peer: string, type: ClientMessage['type'], payload: object) =>
+  serverMessageSchema.parse(manager.handle(peer, { protocolVersion: 2, requestId: randomUUID(), type, payload }));
+ const created = send('host', 'session.create', { displayName: 'Host', quickJoin: true });
+ assert.ok(created.type === 'session.created');
+ assert.match(created.payload.inviteCode,/^\d{6}$/);
+ const { sessionId, inviteCode } = created.payload;
+ const join = (peer: string, code: string) => send(peer,'session.join',{ displayName: peer, inviteCode: code });
+ expectError(send('guest','session.joinRequest',{ displayName: 'Old client', inviteCode }), 'SESSION_NOT_FOUND');
+ now += 10 * 60 * 1000;
+ expectError(join('guest',inviteCode),'SESSION_NOT_FOUND');
+ const refreshed = send('host','session.refreshInvite',{ sessionId });
+ assert.ok(refreshed.type === 'session.inviteUpdated');
+ assert.notEqual(refreshed.payload.inviteCode,inviteCode);
+ expectError(join('other',inviteCode),'SESSION_NOT_FOUND');
+ const admitted = join('guest',refreshed.payload.inviteCode);
+ assert.ok(admitted.type === 'session.admitted');
+ assert.equal(admitted.payload.peerName,'Host');
+ assert.deepEqual(inbox.get('host')?.map(event => event.type), ['session.peerJoined']);
+ expectError(join('other',refreshed.payload.inviteCode),'SESSION_NOT_FOUND');
+ manager.disconnect('guest');
+ const resumed = join('returning',admitted.payload.resumeCode);
+ assert.ok(resumed.type === 'session.admitted');
+ assert.equal(resumed.payload.sessionId,sessionId);
+ assert.notEqual(resumed.payload.resumeCode,admitted.payload.resumeCode);
+ expectError(join('other',admitted.payload.resumeCode),'SESSION_NOT_FOUND');
+ assert.equal(send('returning','session.leave',{ sessionId }).type,'session.left');
+ expectError(join('other',resumed.payload.resumeCode),'SESSION_NOT_FOUND');
+
+ const legacy = send('legacy','session.create',{ displayName: 'Legacy host' });
+ assert.ok(legacy.type === 'session.created');
+ expectError(join('other',legacy.payload.inviteCode),'SESSION_NOT_FOUND');
+ assert.equal(send('returning','session.joinRequest',{ displayName: 'Legacy guest', inviteCode: legacy.payload.inviteCode }).type,'session.joinPending');
+});

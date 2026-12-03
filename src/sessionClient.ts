@@ -7,7 +7,7 @@ import { parseServerMessage, PAIRBRIDGE_HOSTED_RELAY, sharedFileKey, type Client
 export type TerminalReason = 'disconnected' | 'revoked' | 'left' | 'ended' | 'rejected';
 export type SessionState = { kind: 'idle'; reason?: TerminalReason }
 	| { kind: 'pending'; sessionId: string; joinRequestId: string }
-	| { kind: 'host'; sessionId: string; participantId: string; inviteCode: string }
+	| { kind: 'host'; sessionId: string; participantId: string; inviteCode: string; quickJoin?: boolean }
 	| { kind: 'member'; sessionId: string; participantId: string; hostId: string };
 export type ApprovalRequest = Extract<ServerMessage, { type: 'session.approvalRequested' }>['payload'];
 
@@ -33,7 +33,7 @@ export class SessionClient extends EventEmitter<{
  get identityConnected(): boolean { return !!this.socketToken && !!this.socket?.connected; }
  resetIdentity(): void {
   this.recovery = undefined; this.recovering = undefined; this.applicant = undefined;
-  this.readyRequest = undefined; this.disconnect(); this.socketToken = undefined;
+  this.readyRequest = undefined; if (this.socketToken) { this.disconnect(); } this.socketToken = undefined;
  }
  async refreshIdentity(token: string): Promise<void> {
   const socket = this.socket;
@@ -62,20 +62,23 @@ export class SessionClient extends EventEmitter<{
 	private scopeEpoch = 0;
  get connectionEpoch(): number { return this.scopeEpoch; }
  private joinCorrelation?: string;
- private applicant?: { inviteCode: string; displayName: string };
- private recovery?: { endpoint: string; sessionId: string; inviteCode: string; displayName: string };
+ private applicant?: { inviteCode: string; displayName: string; quick?: boolean };
+ private recovery?: { endpoint: string; sessionId: string; inviteCode: string; displayName: string; quick?: boolean };
  private recovering?: string;
  get canReconnect(): boolean { return this.state.kind === 'idle' && !!this.recovery; }
+ get reconnectsDirectly(): boolean { return !!this.recovery?.quick; }
  get recoveringSessionId(): string | undefined { return this.recovering; }
- private participant?: { participantId: string; displayName: string };
- get approvedParticipant(): { participantId: string; displayName: string } | undefined { return this.participant; }
- async reconnectAndRejoin(): Promise<void> {
+ private participant?: { participantId: string; displayName: string; avatarUrl?: string };
+ get approvedParticipant() { return this.participant; }
+ async reconnectAndRejoin(token?: string): Promise<void> {
   const recovery = this.recovery;
   if (!this.canReconnect || !recovery) { throw new Error('No interrupted participant session to recover. Start or join a session.'); }
-  await this.connect(recovery.endpoint);
+  await this.connect(recovery.endpoint, token);
   this.recovering = recovery.sessionId;
   try {
-   await this.request({ protocolVersion: 2, requestId: randomUUID(), type: 'session.joinRequest', payload: { inviteCode: recovery.inviteCode, displayName: recovery.displayName } });
+   if (recovery.quick) { this.applicant = recovery; }
+   await this.request({ protocolVersion: 2, requestId: randomUUID(), type: recovery.quick ? 'session.join' : 'session.joinRequest',
+    payload: { inviteCode: recovery.inviteCode, displayName: recovery.displayName } });
   } catch (error) {
    this.recovering = undefined;
    if (error instanceof SessionRequestError && error.code === 'SESSION_NOT_FOUND') { this.recovery = undefined; }
@@ -111,7 +114,7 @@ export class SessionClient extends EventEmitter<{
 		this.serverUrl = endpoint.origin;
   this.socketToken = token;
   this.readyRequest = undefined;
-		const socket = io(endpoint.origin, { transports: ['websocket'], reconnection: false, autoConnect: false, timeout: endpoint.protocol === 'https:' ? 90000 : 5000, forceNew: true, auth: token ? { accessToken: token } : undefined });
+		const socket = io(endpoint.origin, { transports: ['websocket'], reconnection: false, autoConnect: false, timeout: endpoint.protocol === 'https:' ? 90000 : 5000, forceNew: true, auth: { ...(token && { accessToken: token }), peerProfiles: true } });
 		this.socket = socket;
 		this.scopeEpoch += 1;
 		socket.on('pairbridge:message', (input: unknown) => {
@@ -166,19 +169,21 @@ export class SessionClient extends EventEmitter<{
 					reject(new SessionRequestError(parsed.value.payload.code, parsed.value.payload.message)); return;
 				}
 				// Apply acknowledgement state synchronously before subsequent pushed events.
-				this.accept(parsed.value, true);
+				if (!((input.type === 'tree.list' || input.type === 'file.read') && input.payload.purpose === 'codex')) {
+					this.accept(parsed.value, true);
+				}
 				resolve(parsed.value);
 			});
 		});
 	}
 
-	async start(displayName: string): Promise<ServerMessage> {
+	async start(displayName: string, quickJoin = false): Promise<ServerMessage> {
   this.recovery = undefined; this.recovering = undefined;
-		return this.request({ protocolVersion: 2, requestId: randomUUID(), type: 'session.create', payload: { displayName } });
+		return this.request({ protocolVersion: 2, requestId: randomUUID(), type: 'session.create', payload: { displayName, ...(quickJoin && { quickJoin: true as const }) } });
 	}
-	async join(inviteCode: string, displayName: string): Promise<ServerMessage> {
-  this.recovery = undefined; this.recovering = undefined; this.applicant = { inviteCode, displayName };
-		return this.request({ protocolVersion: 2, requestId: randomUUID(), type: 'session.joinRequest', payload: { inviteCode, displayName } });
+	async join(inviteCode: string, displayName: string, quick = false): Promise<ServerMessage> {
+  this.recovery = undefined; this.recovering = undefined; this.applicant = { inviteCode, displayName, quick };
+		return this.request({ protocolVersion: 2, requestId: randomUUID(), type: quick ? 'session.join' : 'session.joinRequest', payload: { inviteCode, displayName } });
 	}
 	async decide(joinRequestId: string, approve: boolean): Promise<ServerMessage> {
 		if (this.state.kind !== 'host') { throw new Error('Only the session host can review join requests.'); }
@@ -218,18 +223,45 @@ export class SessionClient extends EventEmitter<{
    case 'session.connected': {
     if (!this.identityConnected || state.kind !== 'idle' || this.readyRequest !== message.requestId) { return; }
     this.readyRequest = undefined;
-    const { sessionId, participantId, hostId, peerId, peerName } = message.payload;
-    this.participant = { participantId: peerId, displayName: peerName };
+    const { sessionId, participantId, hostId, peerId, peerName, peerAvatar } = message.payload;
+    this.participant = { participantId: peerId, displayName: peerName, ...(peerAvatar && { avatarUrl: peerAvatar }) };
     this.setState(participantId === hostId ? { kind: 'host', sessionId, participantId, inviteCode: '' }
      : { kind: 'member', sessionId, participantId, hostId });
     break;
    }
 			case 'session.created':
 				if (!acknowledgement || state.kind !== 'idle') { return; }
-				this.setState({ kind: 'host', sessionId: message.payload.sessionId, participantId: message.payload.participantId, inviteCode: message.payload.inviteCode }); break;
+				this.setState({ kind: 'host', sessionId: message.payload.sessionId, participantId: message.payload.participantId, inviteCode: message.payload.inviteCode, ...(/^\d{6}$/.test(message.payload.inviteCode) && { quickJoin: true }) }); break;
 			case 'session.inviteUpdated':
 				if (acknowledgement && state.kind === 'host' && state.sessionId === message.payload.sessionId) { this.currentState = { ...state, inviteCode: message.payload.inviteCode }; }
 				break;
+   case 'session.admitted': {
+    if (!acknowledgement || state.kind !== 'idle' || !this.applicant?.quick) { return; }
+    const { sessionId, participantId, hostId, peerId, peerName, peerAvatar, resumeCode, scopes, files } = message.payload;
+    this.participant = { participantId: peerId, displayName: peerName, avatarUrl: peerAvatar };
+    this.applicant = { ...this.applicant, inviteCode: resumeCode };
+    this.recovery = undefined;
+    this.setState({ kind: 'member', sessionId, participantId, hostId });
+    for (const scope of scopes) {
+     if (scope.sessionId !== sessionId || scope.ownerId !== hostId) { continue; }
+     this.scopes.set(scope.ownerId, scope);
+     this.emit('file', { ...message, type: 'scope.available', payload: scope });
+    }
+    for (const file of files) {
+     if (file.sessionId !== sessionId || file.ownerId !== hostId) { continue; }
+     this.files.set(sharedFileKey(file), file);
+     this.emit('file', { ...message, type: 'file.available', payload: file });
+    }
+    this.recovering = undefined;
+    break;
+   }
+   case 'session.peerJoined': {
+    if (state.kind !== 'host' || !state.quickJoin || acknowledgement || state.sessionId !== message.payload.sessionId) { return; }
+    const { peerId, peerName, peerAvatar } = message.payload;
+    this.participant = { participantId: peerId, displayName: peerName, avatarUrl: peerAvatar };
+    this.currentState = { ...state, inviteCode: '' };
+    break;
+   }
 			case 'session.joinPending':
 				if (!acknowledgement || state.kind !== 'idle') { return; }
 				this.joinCorrelation = message.requestId;

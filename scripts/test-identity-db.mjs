@@ -6,7 +6,8 @@ const runtime = process.env.PAIRBRIDGE_PGLITE_MODULE;
 if (!runtime) { throw new Error('Set PAIRBRIDGE_PGLITE_MODULE to the installed @electric-sql/pglite dist/index.js.'); }
 const { PGlite } = await import(pathToFileURL(runtime).href);
 
-const [migration] = process.argv.slice(2);
+const migrations = process.argv.slice(2);
+assert.ok(migrations.length, "Pass the PairBridge migration paths in order.");
 const db = new PGlite();
 const a = '11111111-1111-4111-8111-111111111111';
 const b = '22222222-2222-4222-8222-222222222222';
@@ -23,7 +24,7 @@ await db.exec(`
  insert into auth.identities(user_id,provider,provider_id,identity_data) values
  ('${a}','github','101','{"user_name":"AliceDev"}'),('${b}','github','102','{"user_name":"BobDev"}'),('${c}','github','103','{"user_name":"ThirdDev"}');
 `);
-await db.exec(await fs.readFile(migration,'utf8'));
+for (const migration of migrations) { await db.exec(await fs.readFile(migration,'utf8')); }
 async function role(name, user = '') {
  await db.exec('reset role');
  await db.query("select set_config('test.uid',$1,false)",[user]);
@@ -51,6 +52,22 @@ assert.deepEqual(await rpc("search_profiles('third')"),[]);
 await assert.rejects(rpc('send_request($1)',[a]),/INVALID_RECIPIENT/);
 await assert.rejects(rpc('send_request($1)',[c]),/PROFILE_UNAVAILABLE/);
 console.log('PASS verified profile, case-insensitive discovery, hide, identity write protection');
+if (migrations.length > 1) {
+ assert.equal((await rpc("search_profiles('bob')"))[0].online,false);
+ assert.equal((await rpc('activity()')).self_online,false);
+ await actor(b);
+ await rpc('heartbeat()');
+ assert.equal((await rpc('activity()')).self_online,true);
+ await actor(a);
+ assert.equal((await rpc("search_profiles('bob')"))[0].online,true);
+ await assert.rejects(db.query('update pairbridge_private.presence set seen_at=now()'),/permission denied/);
+ await db.exec('reset role');
+ await db.query("update pairbridge_private.presence set seen_at=now()-interval '51 seconds' where user_id=$1",[b]);
+ await actor(a);
+ assert.equal((await rpc("search_profiles('bob')"))[0].online,false);
+ console.log('PASS profile online flag, heartbeat expiration and direct write protection');
+}
+
 
 const first = await rpc('send_request($1)',[b]);
 assert.equal(first.status,'pending');

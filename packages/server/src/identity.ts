@@ -6,7 +6,7 @@ export interface RelayIdentityConfig {
  serverKey: string;
 }
 
-export interface VerifiedIdentity { userId: string; sessionId: string; expiresAt: number }
+export interface VerifiedIdentity { userId: string; sessionId: string; expiresAt: number; profile?: { username: string; avatarUrl: string } }
 export interface AcceptedRequest { requester_id: string; recipient_id: string }
 
 export function identityConfig(env: NodeJS.ProcessEnv): RelayIdentityConfig | undefined {
@@ -40,11 +40,17 @@ export function identityService(config: RelayIdentityConfig, fetcher = fetch) {
    if (claims.iss !== url + '/auth/v1' || claims.aud !== 'authenticated' || claims.role !== 'authenticated'
     || !isUuid(claims.sub) || !isUuid(claims.session_id) || !Number.isSafeInteger(claims.exp)
     || claims.exp * 1000 <= Date.now()) { throw new Error('Invalid authentication claims.'); }
-   const user = await call('/auth/v1/user', publishableKey, token) as { id?: unknown; identities?: { provider?: unknown }[] };
-   if (user.id !== claims.sub || !user.identities?.some(identity => identity.provider === 'github') || claims.exp * 1000 <= Date.now()) {
+   const user = await call('/auth/v1/user', publishableKey, token) as { id?: unknown; identities?: { provider?: unknown; id?: unknown; provider_id?: unknown; identity_data?: Record<string, unknown> }[] };
+   const github = user.identities?.find(identity => identity.provider === 'github');
+   if (user.id !== claims.sub || !github || claims.exp * 1000 <= Date.now()) {
     throw new Error('Verified GitHub sign-in required.');
    }
-   return { userId: claims.sub, sessionId: claims.session_id, expiresAt: claims.exp * 1000 };
+   const username = github.identity_data?.user_name ?? github.identity_data?.preferred_username;
+   const providerId = github.identity_data?.provider_id ?? github.provider_id ?? github.id;
+   const profile = typeof username === 'string' && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(username)
+    && typeof providerId === 'string' && /^\d{1,24}$/.test(providerId)
+    ? { username, avatarUrl: 'https://avatars.githubusercontent.com/u/' + providerId } : undefined;
+   return { userId: claims.sub, sessionId: claims.session_id, expiresAt: claims.exp * 1000, ...(profile && { profile }) };
   },
   async accepted(requestId: string): Promise<AcceptedRequest | undefined> {
    const params = new URLSearchParams({ id: 'eq.' + requestId, status: 'eq.accepted', started_at: 'is.null',

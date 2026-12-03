@@ -2,7 +2,7 @@
   "name": "pairbridge",
   "displayName": "PairBridge",
   "description": "Share reviewed code folders with a teammate, browse live files, and copy snippets in native read-only VS Code editors.",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "engines": {
     "vscode": "^1.145.0"
   },
@@ -16,6 +16,28 @@
   "main": "./out/extension.js",
   "contributes": {
     "commands": [
+      {
+        "command": "pairbridge.connectCodex",
+        "title": "Connect Codex",
+        "category": "PairBridge",
+        "enablement": "pairbridge.sessionState == host || pairbridge.sessionState == member"
+      },
+      {
+        "command": "pairbridge.disconnectCodex",
+        "title": "Disconnect Codex",
+        "category": "PairBridge"
+      },
+      {
+        "command": "pairbridge.allowCodexReads",
+        "title": "Allow Teammate Codex Reads",
+        "category": "PairBridge",
+        "enablement": "pairbridge.hasSharingScope"
+      },
+      {
+        "command": "pairbridge.revokeCodexReads",
+        "title": "Revoke Teammate Codex Reads",
+        "category": "PairBridge"
+      },
       {
         "command": "pairbridge.openDemoSharedFile",
         "title": "Open Demo Shared File",
@@ -150,7 +172,7 @@
       },
       {
         "command": "pairbridge.reconnectSession",
-        "title": "Reconnect and Request Approval",
+        "title": "Reconnect to Session",
         "category": "PairBridge",
         "enablement": "pairbridge.canReconnectSession && !pairbridge.busy"
       },
@@ -360,7 +382,7 @@
       {
         "view": "pairbridge.sharedFiles",
         "when": "pairbridge.sessionState == host || pairbridge.sessionState == member",
-        "contents": "No files shared yet.\nYour teammate\u2019s shared files will appear here."
+        "contents": "No files shared yet.\nYour teammate’s shared files will appear here."
       }
     ]
   },
@@ -388,6 +410,7 @@
     "package:release": "pnpm run check && node scripts/package.cjs"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@pairbridge/server": "workspace:*",
     "@types/mocha": "^10.0.10",
     "@types/node": "24.x",
@@ -399,7 +422,8 @@
     "eslint": "^10.5.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.61.1",
-    "yauzl": "3.4.0"
+    "yauzl": "3.4.0",
+    "zod": "^4.6.7"
   },
   "overrides": {
     "diff": "^8.0.4",
@@ -411,7 +435,6 @@
     "socket.io-client": "^4.8.0"
   },
   "publisher": "KashifAli",
-  "preview": true,
   "license": "MIT",
   "icon": "media/icon.png",
   "repository": {

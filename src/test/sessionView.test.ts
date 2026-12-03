@@ -13,10 +13,10 @@ suite('Figma session view bridge', function () {
   let receive: (input: unknown) => unknown = () => {};
   let dispose: () => void = () => {};
   let revision = 0;
-  let reviewPublished = false;
+  let reviewId: string | undefined;
   const waitForReview = async () => {
    const deadline = Date.now() + 5000;
-   while (!reviewPublished) {
+   while (!reviewId) {
     if (Date.now() > deadline) { throw new Error('Review was not published after focusing the session view.'); }
     await new Promise(resolve => setTimeout(resolve,20));
    }
@@ -26,7 +26,7 @@ suite('Figma session view bridge', function () {
   const provider = new SessionView(vscode.Uri.file(join(__dirname,'../..')),()=>model,async action=>{calls.push(action);});
   const fake = {webview:{options:{},cspSource:'vscode-webview:',html:'',asWebviewUri:(uri:vscode.Uri)=>uri,
    onDidReceiveMessage:(listener:typeof receive)=>{receive=listener;return new vscode.Disposable(()=>{});},
-   postMessage:(message:{revision:number;review?:unknown})=>{revision=message.revision;reviewPublished=!!message.review;return Promise.resolve(true);}},
+   postMessage:(message:{revision:number;review?:{id:string}})=>{revision=message.revision;reviewId=message.review?.id;return Promise.resolve(true);}},
    onDidDispose:(listener:()=>void)=>{dispose=listener;return new vscode.Disposable(()=>{});}};
   provider.resolveWebviewView(fake as unknown as vscode.WebviewView);
   assert.match(fake.webview.html,/default-src 'none'/); assert.match(fake.webview.html,/script-src 'nonce-/);
@@ -39,9 +39,12 @@ suite('Figma session view bridge', function () {
    const review = await reviewRoot(folder);
    const pending = provider.confirmReview(review);
    await waitForReview();
-   await receive({type:'review',revision:revision-1,choice:'confirm'});
-   await receive({type:'review',revision,choice:'cancel'});
-   assert.equal(await pending,'cancel');
+   const revisionBeforeRefresh = revision;
+   const firstReviewId = reviewId;
+   provider.refresh();
+   await receive({type:'review',reviewId:'a different review',revision,choice:'cancel'});
+   await receive({type:'review',reviewId:firstReviewId,revision:revisionBeforeRefresh,choice:'confirm'});
+   assert.equal(await pending,'confirm');
    const next = provider.confirmReview(review);
    await waitForReview();
    dispose(); assert.equal(await next,'cancel');

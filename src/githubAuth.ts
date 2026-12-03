@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { createHash, randomBytes } from 'node:crypto';
 import { isUuid, PAIRBRIDGE_HOSTED_RELAY } from '@pairbridge/protocol';
 
-export interface Profile { user_id: string; username: string; avatar_url: string }
+export interface Profile { user_id: string; username: string; avatar_url: string; online?: boolean }
 interface Credentials { access_token: string; refresh_token: string; expiresAt: number }
 interface PublicConfig { url: string; publishableKey: string }
 interface PendingLogin { config: PublicConfig; verifier: string; nonce: string; expiresAt: number }

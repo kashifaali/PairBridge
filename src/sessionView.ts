@@ -1,13 +1,14 @@
 import * as vscode from 'vscode';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { hardExcludedNames, defaultExcludedNames } from '@pairbridge/protocol';
 import type { ScopeReview } from './sharingPolicy';
+import { reviewDialog } from './sharingSetup';
 import { escapeHtml, permittedViewAction, type SessionViewModel } from './sessionViewModel';
 
 export class SessionView implements vscode.WebviewViewProvider, vscode.Disposable {
  private view?: vscode.WebviewView;
  private readonly subscriptions: vscode.Disposable[] = [];
- private review?: { value: ScopeReview; finish: (choice: 'confirm' | 'choose' | 'cancel') => void };
+ private review?: { id: string; value: ScopeReview; finish: (choice: 'confirm' | 'choose' | 'cancel') => void };
  private revision = 0;
  constructor(private readonly root: vscode.Uri, private readonly model: () => SessionViewModel,
   private readonly execute: (action: string, input?: unknown) => Promise<unknown>) {}
@@ -25,7 +26,7 @@ export class SessionView implements vscode.WebviewViewProvider, vscode.Disposabl
  refresh(): void {
   this.revision++;
   void this.view?.webview.postMessage({ type: 'state', revision: this.revision, model: this.model(), review: this.review ? {
-   folder: this.review.value.scope.root, relay: this.review.value.scope.relayOrigin,
+   id: this.review.id, folder: this.review.value.scope.root, relay: this.review.value.scope.relayOrigin,
    entries: this.review.value.entries, truncated: this.review.value.truncated,
    mandatory: hardExcludedNames, generated: this.review.value.scope.rules.includeGenerated ? [] : defaultExcludedNames,
    additional: this.review.value.scope.rules.excludedNames, gitignore: this.review.value.scope.respectGitignore
@@ -33,9 +34,11 @@ export class SessionView implements vscode.WebviewViewProvider, vscode.Disposabl
  }
  async confirmReview(value: ScopeReview): Promise<'confirm' | 'choose' | 'cancel'> {
   this.cancelReview();
-  await vscode.commands.executeCommand('pairbridge.session.focus');
+  try { await vscode.commands.executeCommand('pairbridge.session.focus'); }
+  catch { return reviewDialog(value); }
+  if (!this.view) { return reviewDialog(value); }
   return new Promise(resolve => {
-   this.review = { value, finish: choice => { this.review = undefined; this.refresh(); resolve(choice); } };
+   this.review = { id: randomUUID(), value, finish: choice => { this.review = undefined; this.refresh(); resolve(choice); } };
    this.refresh();
   });
  }
@@ -44,7 +47,7 @@ export class SessionView implements vscode.WebviewViewProvider, vscode.Disposabl
   if (!message || typeof message !== 'object' || !('type' in message)) { return; }
   const input = message as Record<string, unknown>;
   if (input.type === 'ready') { this.refresh(); return; }
-  if (input.type === 'review' && input.revision === this.revision && ['confirm','choose','cancel'].includes(String(input.choice))) {
+  if (input.type === 'review' && this.review && input.reviewId === this.review.id && typeof input.choice === 'string' && ['confirm','choose','cancel'].includes(input.choice)) {
    this.review?.finish(input.choice as 'confirm' | 'choose' | 'cancel'); return;
   }
   if (input.type !== 'action' || input.revision !== this.revision || this.review || !permittedViewAction(input.action, this.model())) { this.refresh(); return; }

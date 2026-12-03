@@ -8,13 +8,15 @@ interface Request {
  requester_id: string;
  recipient_id: string;
  username: string | null;
+ avatar_url?: string;
  status: 'pending' | 'accepted' | 'declined' | 'cancelled' | 'expired';
  started_at: string | null;
  peer_online: boolean;
 }
 interface Activity {
+ self_online?: boolean;
  requests: Request[];
- connections: { user_id: string; username: string | null }[];
+ connections: { user_id: string; username: string | null; avatar_url?: string; online?: boolean }[];
 }
 export const connectionActions = ['githubSignIn', 'githubSignOut', 'githubSearch', 'githubRequest',
  'githubAccept', 'githubDecline', 'githubCancel', 'githubReady', 'githubStopWaiting'] as const;
@@ -35,6 +37,7 @@ export class Connections implements vscode.Disposable {
  private syncing = false;
  private acting = false;
  private profiles: Profile[] = [];
+ private search?: { prefix: string; refreshed: number };
  private socketToken?: string;
  private lastHeartbeat = 0;
  private status?: string;
@@ -42,7 +45,7 @@ export class Connections implements vscode.Disposable {
  constructor(context: vscode.ExtensionContext, private readonly client: SessionClient, private readonly changed: () => void) {
   this.auth = new GitHubAuth(context, () => {
    if (this.disposed) { return; }
-   if (!this.auth.profile) { this.activity = undefined; this.profiles = []; this.waiting = undefined; this.socketToken = undefined; this.lastHeartbeat = 0; client.resetIdentity(); }
+   if (!this.auth.profile) { this.activity = undefined; this.profiles = []; this.search = undefined; this.waiting = undefined; this.socketToken = undefined; this.lastHeartbeat = 0; client.resetIdentity(); }
    this.changed();
    void this.sync();
   });
@@ -61,8 +64,11 @@ export class Connections implements vscode.Disposable {
    }
   });
  }
+ async tokenForRelay(endpoint?: string): Promise<string | undefined> {
+  if (endpoint && this.auth.profile && endpoint.replace(/\/$/, '') === PAIRBRIDGE_HOSTED_RELAY) { return this.auth.token(); }
+ }
  get model() {
-  return { profile: this.auth.profile, profiles: this.profiles, status: this.status, waiting: this.waiting, busy: this.acting,
+  return { profile: this.auth.profile, online: this.activity?.self_online === true, profiles: this.profiles, status: this.status, waiting: this.waiting, busy: this.acting,
    requests: this.activity?.requests.map(request => ({ ...request, incoming: request.recipient_id === this.auth.profile?.user_id })),
    recent: this.activity?.connections };
  }
@@ -88,6 +94,15 @@ export class Connections implements vscode.Disposable {
    }
    if (this.status === 'Connection data is temporarily unavailable. Retrying…') { this.status = undefined; this.changed(); }
    if (JSON.stringify(activity) !== JSON.stringify(this.activity)) { this.activity = activity; this.changed(); }
+   const search = this.search;
+   if (search && this.client.state.kind === 'idle' && !this.acting && Date.now() - search.refreshed >= 20000) {
+    search.refreshed = Date.now();
+    const profiles = await this.auth.rpc<Profile[]>('pb_search_profiles', { prefix: search.prefix });
+    if (!this.disposed && this.search === search && this.auth.profile?.user_id === profile &&
+     JSON.stringify(profiles) !== JSON.stringify(this.profiles)) {
+     this.profiles = profiles; this.changed();
+    }
+   }
   } catch {
    if (this.auth.profile && this.status !== 'Connection data is temporarily unavailable. Retrying…') {
     this.status = 'Connection data is temporarily unavailable. Retrying…'; this.changed();
@@ -112,6 +127,8 @@ export class Connections implements vscode.Disposable {
     case 'githubSearch': {
      const prefix = typeof input === 'string' ? input.trim() : '';
      if (!/^[A-Za-z0-9][A-Za-z0-9-]{1,38}$/.test(prefix)) { throw Error('INVALID_USERNAME'); }
+     const search = { prefix, refreshed: Date.now() };
+     this.search = search;
      this.profiles = await this.auth.rpc<Profile[]>('pb_search_profiles', { prefix });
      if (!this.profiles.length) { this.status = 'No discoverable PairBridge users found.'; }
      break;

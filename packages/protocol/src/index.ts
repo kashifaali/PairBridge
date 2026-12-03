@@ -54,6 +54,10 @@ const envelope = {
 const session = { sessionId: idSchema };
 const resource = { ...session, ownerId: idSchema, fileId: idSchema };
 const decision = { ...session, joinRequestId: idSchema };
+export const quickInviteSchema = z.string().regex(/^\d{6}$/);
+const resumeCodeSchema = z.string().regex(/^[a-f0-9]{32}$/);
+const peerProfile = { peerId: idSchema, peerName: displayNameSchema,
+ peerAvatar: z.string().regex(/^https:\/\/avatars\.githubusercontent\.com\/u\/\d{1,24}$/).optional() };
 const membership = { ...session, participantId: idSchema, hostId: idSchema };
 
 export const documentSnapshotSchema = z.strictObject({
@@ -110,20 +114,26 @@ const sourceResultSchema = z.discriminatedUnion('kind', [
 ]);
 export type SourceResult = z.infer<typeof sourceResultSchema>;
 const sourceScope = { ...session, ownerId: idSchema, scopeId: idSchema };
+const codexPurpose = { purpose: z.literal('codex').optional() };
+const codexGrant = { ...sourceScope, grantId: idSchema.nullable(), viewerId: idSchema.nullable() };
 
 const treeChangedSchema = z.strictObject({ ...envelope, type: z.literal('tree.changed'), payload: z.strictObject({ ...sourceScope, invalidated: z.array(idSchema).max(MAX_CATALOG_ENTRIES).optional() }) });
 const relocationPayload = z.strictObject({ ...sourceScope, previous: sharedFileSchema, replacement: sharedFileSchema, onDemand: z.boolean() });
 export const clientMessageSchema = z.discriminatedUnion('type', [
+ z.strictObject({ ...envelope, type: z.literal('codex.grant'), payload: z.strictObject(codexGrant) }),
  treeChangedSchema, z.strictObject({ ...envelope, type: z.literal('file.relocate'), payload: relocationPayload }),
- z.strictObject({ ...envelope, type: z.literal('tree.list'), payload: z.strictObject({ ...sourceScope, directoryId: idSchema, cursor: z.number().int().min(0).max(MAX_CATALOG_ENTRIES) }) }),
- z.strictObject({ ...envelope, type: z.literal('file.read'), payload: z.strictObject({ ...sourceScope, fileId: idSchema, generation: idSchema }) }),
+ z.strictObject({ ...envelope, type: z.literal('tree.list'), payload: z.strictObject({ ...sourceScope, ...codexPurpose, directoryId: idSchema, cursor: z.number().int().min(0).max(MAX_CATALOG_ENTRIES) }) }),
+ z.strictObject({ ...envelope, type: z.literal('file.read'), payload: z.strictObject({ ...sourceScope, ...codexPurpose, fileId: idSchema, generation: idSchema }) }),
  z.strictObject({ ...envelope, type: z.literal('source.result'), payload: z.strictObject({ ...session, scopeId: idSchema, result: sourceResultSchema }) }),
 	z.strictObject({ ...envelope, type: z.literal('scope.set'), payload: z.strictObject({ ...session, scopeId: idSchema, rules: sharingRulesSchema, browse: z.boolean().optional(), label: z.string().min(1).max(128).optional() }) }),
 	z.strictObject({ ...envelope, type: z.literal('scope.clear'), payload: z.strictObject(session) }),
 	z.strictObject({ ...envelope, type: z.literal('session.refreshInvite'), payload: z.strictObject(session) }),
 	z.strictObject({ ...envelope, type: z.literal('file.share'), payload: documentSnapshotSchema.shape.payload }),
 	z.strictObject({ ...envelope, type: z.literal('file.unshare'), payload: z.strictObject(fileLifecycle) }),
-	z.strictObject({ ...envelope, type: z.literal('session.create'), payload: z.strictObject({ displayName: displayNameSchema }) }),
+	z.strictObject({ ...envelope, type: z.literal('session.create'), payload: z.strictObject({ displayName: displayNameSchema, quickJoin: z.literal(true).optional() }) }),
+ z.strictObject({ ...envelope, type: z.literal('session.join'), payload: z.strictObject({
+  inviteCode: z.union([quickInviteSchema, resumeCodeSchema]), displayName: displayNameSchema
+ }) }),
 	z.strictObject({ ...envelope, type: z.literal('session.joinRequest'), payload: z.strictObject({ inviteCode: idSchema, displayName: displayNameSchema }) }),
 	z.strictObject({ ...envelope, type: z.literal('session.approve'), payload: z.strictObject(decision) }),
 	z.strictObject({ ...envelope, type: z.literal('session.reject'), payload: z.strictObject(decision) }),
@@ -145,13 +155,14 @@ export function isUuid(input: unknown): input is string {
 
 export const serverMessageSchema = z.discriminatedUnion('type', [
  z.strictObject({ ...envelope, type: z.literal('session.connected'), payload: z.strictObject({
-  ...membership, peerId: idSchema, peerName: z.string().min(1).max(80)
+  ...membership, ...peerProfile
  }) }),
  treeChangedSchema, z.strictObject({ ...envelope, type: z.literal('file.relocated'), payload: relocationPayload }),
  z.strictObject({ ...envelope, type: z.literal('scope.available'), payload: sharedScopeSchema }),
  z.strictObject({ ...envelope, type: z.literal('scope.unavailable'), payload: z.strictObject(sourceScope) }),
  z.strictObject({ ...envelope, type: z.literal('tree.entries'), payload: treePageSchema }),
- z.strictObject({ ...envelope, type: z.literal('source.request'), payload: z.strictObject({ ...sourceScope, query: sourceQuerySchema }) }),
+ z.strictObject({ ...envelope, type: z.literal('source.request'), payload: z.strictObject({ ...sourceScope, query: sourceQuerySchema, grantId: idSchema.optional() }) }),
+ z.strictObject({ ...envelope, type: z.literal('codex.grantChanged'), payload: z.strictObject(codexGrant) }),
  z.strictObject({ ...envelope, type: z.literal('source.accepted'), payload: z.strictObject(session) }),
  z.strictObject({ ...envelope, type: z.literal('source.release'), payload: z.strictObject({ ...sourceScope, fileId: idSchema, generation: idSchema }) }),
 	z.strictObject({ ...envelope, type: z.literal('scope.ready'), payload: z.strictObject({ ...session, ownerId: idSchema, scopeId: idSchema }) }),
@@ -166,6 +177,11 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
 	z.strictObject({ ...envelope, type: z.literal('session.created'), payload: z.strictObject({ ...membership, inviteCode: idSchema }) }),
 	z.strictObject({ ...envelope, type: z.literal('session.joinPending'), payload: z.strictObject(decision) }),
 	z.strictObject({ ...envelope, type: z.literal('session.approvalRequested'), payload: z.strictObject({ ...decision, displayName: displayNameSchema }) }),
+ z.strictObject({ ...envelope, type: z.literal('session.admitted'), payload: z.strictObject({
+  ...membership, ...peerProfile, resumeCode: resumeCodeSchema,
+  scopes: z.array(sharedScopeSchema).max(1), files: z.array(sharedFileSchema).max(MAX_SHARED_FILES_PER_OWNER)
+ }) }),
+ z.strictObject({ ...envelope, type: z.literal('session.peerJoined'), payload: z.strictObject({ ...session, ...peerProfile }) }),
 	z.strictObject({ ...envelope, type: z.literal('session.joined'), payload: z.strictObject(membership) }),
 	z.strictObject({ ...envelope, type: z.literal('session.rejected'), payload: z.strictObject(decision) }),
 	z.strictObject({ ...envelope, type: z.literal('session.ended'), payload: z.strictObject(session) }),

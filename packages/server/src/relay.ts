@@ -26,7 +26,7 @@ export function createRelayServer(identity?: IdentityService) {
 	});
 	registerReadySessions(io, identity, sessions);
 	io.on('connection', socket => {
-		sessions.connect(socket.id, message => socket.emit('pairbridge:message', message), socket.handshake.address);
+		sessions.connect(socket.id, message => socket.emit('pairbridge:message', message), socket.handshake.address, (socket.data.identity as VerifiedIdentity | undefined)?.profile, socket.handshake.auth?.peerProfiles === true);
 		let windowStart = Date.now();
 		let requests = 0;
 		socket.on('pairbridge:request', async (input: unknown, acknowledge: unknown) => {

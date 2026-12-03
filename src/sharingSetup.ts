@@ -10,7 +10,7 @@ export interface FolderReviewUI {
 	confirm(review: ScopeReview): Promise<'confirm' | 'choose' | 'cancel'>;
 }
 interface ReviewItem extends vscode.QuickPickItem { action?: 'confirm' | 'choose' | 'cancel' }
-function reviewDialog(review: ScopeReview): Promise<'confirm' | 'choose' | 'cancel'> {
+export function reviewDialog(review: ScopeReview): Promise<'confirm' | 'choose' | 'cancel'> {
 	return new Promise(resolve => {
 		const picker = vscode.window.createQuickPick<ReviewItem>(); picker.ignoreFocusOut = true;
 		picker.title = 'Review PairBridge sharing folder'; picker.placeholder = 'Read the scope/exclusions, then select Confirm Folder. Preview rows do not confirm sharing.';
@@ -69,12 +69,12 @@ export async function chooseAndReviewScope(ui: FolderReviewUI = { chooseFolder, 
 		if (decision === 'confirm') { assertReviewedSettings(review.scope); await assertScope(review.scope); return review.scope; }
 	}
 }
-export async function startReviewedSession(client: SessionClient, sharing: FileSharing, scope: ReviewedScope | undefined, name: string, connect?: () => Promise<void>): Promise<boolean> {
+export async function startReviewedSession(client: SessionClient, sharing: FileSharing, scope: ReviewedScope | undefined, name: string, connect?: () => Promise<void>, quickJoin = false): Promise<boolean> {
 	if (!scope) { return false; }
 	assertReviewedSettings(scope);
 	await assertScope(scope);
 	if (connect) { await connect(); }
-	await client.start(name);
+	await client.start(name, quickJoin);
 	try { await sharing.setScope(scope); }
 	catch (error) { await client.leave().catch(() => client.disconnect()); throw error; }
 	return true;

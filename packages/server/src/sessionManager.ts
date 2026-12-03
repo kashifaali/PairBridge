@@ -1,31 +1,38 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { parseClientMessage, PROTOCOL_VERSION, MAX_SHARED_FILES_PER_OWNER, MAX_SUBSCRIPTIONS_PER_VIEWER, INVITE_TTL_MS, pathDenial, sharedFileKey, type SharingRules, type ErrorCode, type ServerMessage, type DocumentSnapshot, type SourceQuery, type ClientMessage, type SharedScope } from '@pairbridge/protocol';
+import type { VerifiedIdentity } from './identity';
 
 type Membership = { kind: 'host' | 'member'; sessionId: string }
 	| { kind: 'pending'; sessionId: string; joinRequestId: string };
 interface Peer {
 	participantId: string;
 	displayName?: string;
+ profile?: VerifiedIdentity['profile'];
+ profileSupport?: boolean;
 	send: (message: ServerMessage) => void;
 	membership?: Membership;
 	address: string;
 }
 interface PendingJoin { connectionId: string; requestId: string }
 interface SharedDocument { snapshot: DocumentSnapshot['payload']; subscribers: Set<string>; lazy?: boolean }
+interface CodexGrant { id: string; viewer: string }
 interface Session {
 	shares: Map<string, SharedDocument>;
 	id: string;
 	inviteCode: string;
 	direct?: boolean;
+ quickJoin?: boolean;
+ resumeCode?: string;
+ resumeExpiresAt?: number;
 	inviteExpiresAt: number;
-	scopes: Map<string, { id: string; rules: SharingRules; browse?: boolean; label?: string }>;
+	scopes: Map<string, { id: string; rules: SharingRules; browse?: boolean; label?: string; codex?: CodexGrant }>;
 	hostConnectionId: string;
 	guestConnectionId?: string;
 	pending: Map<string, PendingJoin>;
 }
 
 interface RoutedRead {
- viewer: string; owner: string; scope: SharedScope; query: SourceQuery;
+ viewer: string; owner: string; scope: SharedScope; query: SourceQuery; grant?: CodexGrant;
  finish: (message: ServerMessage) => void;
 }
 
@@ -37,6 +44,7 @@ export class SessionManager {
 	private readonly invites = new Map<string, string>();
 	private readonly routed = new Map<string, RoutedRead>();
 	private readonly failedJoins = new Map<string, { start: number; count: number }>();
+ private quickFailures = { start: 0, count: 0 };
  private readonly reserved = new Set<string>();
  constructor(private readonly now: () => number = Date.now) {}
 
@@ -67,17 +75,17 @@ export class SessionManager {
   for (const [peer, other] of [[host,guest],[guest,host]]) {
    peer.send({ protocolVersion: PROTOCOL_VERSION, requestId, type: 'session.connected', payload: {
     sessionId: id, participantId: peer.participantId, hostId: host.participantId,
-    peerId: other.participantId, peerName: other.displayName!
+    ...this.peerProfile(other, peer.profileSupport)
    } });
   }
  }
 
 
-	connect(connectionId: string, send: Peer['send'], address = connectionId): void {
+	connect(connectionId: string, send: Peer['send'], address = connectionId, profile?: VerifiedIdentity['profile'], profileSupport = false): void {
 		if (this.peers.has(connectionId)) {
 			throw new Error('Connection already registered.');
 		}
-		this.peers.set(connectionId, { participantId: randomUUID(), send, address });
+		this.peers.set(connectionId, { participantId: randomUUID(), send, address, profile, profileSupport });
 	}
 
 	handle(connectionId: string, input: unknown): ServerMessage {
@@ -104,14 +112,16 @@ export class SessionManager {
 				if (this.sessions.size + this.reserved.size / 2 >= 100) {
 					return this.error(requestId, 'SESSION_FULL', 'Relay session capacity reached.');
 				}
-				peer.displayName = message.payload.displayName;
+				peer.displayName = peer.profile?.username ?? message.payload.displayName;
 				const id = randomUUID();
-				const inviteCode = randomBytes(16).toString('hex');
-				this.sessions.set(id, { id, inviteCode, inviteExpiresAt: this.now() + INVITE_TTL_MS, hostConnectionId: connectionId, pending: new Map(), shares: new Map(), scopes: new Map() });
+				const quickJoin = message.payload.quickJoin;
+				const inviteCode = this.issueInvite(quickJoin);
+				this.sessions.set(id, { id, quickJoin, inviteCode, inviteExpiresAt: this.now() + INVITE_TTL_MS, hostConnectionId: connectionId, pending: new Map(), shares: new Map(), scopes: new Map() });
 				this.invites.set(inviteCode, id);
 				peer.membership = { kind: 'host', sessionId: id };
 				return reply('session.created', { sessionId: id, participantId: peer.participantId, hostId: peer.participantId, inviteCode });
 			}
+			case 'session.join':
 			case 'session.joinRequest': {
 				if (peer.membership || this.reserved.has(connectionId)) {
 					return this.error(requestId, 'ALREADY_IN_SESSION', 'Leave or end your current session first.');
@@ -120,10 +130,20 @@ export class SessionManager {
 				if (failures && this.now() - failures.start < 60000 && failures.count >= 5) {
 					return this.error(requestId, 'RATE_LIMITED', 'Too many invalid invites. Wait one minute before retrying.');
 				}
-				const id = this.invites.get(message.payload.inviteCode);
+				const quick = message.type === 'session.join';
+    const code = message.payload.inviteCode;
+    const id = this.invites.get(code);
 				const session = id ? this.sessions.get(id) : undefined;
-				if (!session || this.now() >= session.inviteExpiresAt) {
-					if (session) { this.invites.delete(message.payload.inviteCode); }
+				const resuming = quick && session?.resumeCode === code;
+    const expiry = resuming ? session.resumeExpiresAt : session?.inviteExpiresAt;
+    const global = this.quickFailures;
+    if (quick && this.now() - global.start >= 60000) { global.start = this.now(); global.count = 0; }
+    if (quick && global.count >= 100) {
+     return this.error(requestId, 'RATE_LIMITED', 'Too many invalid invites. Wait one minute before retrying.');
+    }
+    if (!session || quick !== !!session.quickJoin || this.now() >= (expiry ?? 0)) {
+     if (session && quick === !!session.quickJoin && this.now() >= (expiry ?? 0) && !session.guestConnectionId) { this.invites.delete(code); }
+     if (quick) { global.count++; }
 					for (const [key, item] of this.failedJoins) { if (this.now() - item.start >= 60000) { this.failedJoins.delete(key); } }
 					if (!failures || this.now() - failures.start >= 60000) {
 						if (this.failedJoins.size >= 2000) { return this.error(requestId, 'RATE_LIMITED', 'Join attempts are temporarily limited. Retry later.'); }
@@ -134,12 +154,28 @@ export class SessionManager {
 				if (session.guestConnectionId || session.pending.size >= 16) {
 					return this.error(requestId, 'SESSION_FULL', 'Session or pending request capacity reached.');
 				}
-				peer.displayName = message.payload.displayName;
-				const joinRequestId = randomUUID();
+				peer.displayName = peer.profile?.username ?? message.payload.displayName;
+				if (message.type === 'session.join') {
+     const host = this.peers.get(session.hostConnectionId)!;
+     this.invites.delete(code);
+     this.clearResume(session);
+     session.guestConnectionId = connectionId;
+     peer.membership = { kind: 'member', sessionId: session.id };
+     const resumeCode = randomBytes(16).toString('hex');
+     session.resumeCode = resumeCode;
+     this.invites.set(resumeCode, session.id);
+     host.send(reply('session.peerJoined', { sessionId: session.id, ...this.peerProfile(peer, true) }));
+     const scope = this.scopeDescription(session, host.participantId);
+     const files = [...session.shares.values()].filter(share => share.snapshot.ownerId === host.participantId && !share.lazy)
+      .map(share => this.available(share.snapshot, requestId).payload);
+     return reply('session.admitted', { sessionId: session.id, participantId: peer.participantId, hostId: host.participantId,
+      ...this.peerProfile(host, true), resumeCode, scopes: scope ? [scope] : [], files });
+    }
+    const joinRequestId = randomUUID();
 				session.pending.set(joinRequestId, { connectionId, requestId });
 				peer.membership = { kind: 'pending', sessionId: session.id, joinRequestId };
 				this.peers.get(session.hostConnectionId)?.send(reply('session.approvalRequested', {
-					sessionId: session.id, joinRequestId, displayName: message.payload.displayName
+					sessionId: session.id, joinRequestId, displayName: peer.displayName
 				}));
 				return reply('session.joinPending', { sessionId: session.id, joinRequestId });
 			}
@@ -187,6 +223,7 @@ export class SessionManager {
 					return this.error(requestId, 'NOT_AUTHORIZED', 'Use End Session as the session host.');
 				}
 				const cancelled = peer.membership.kind === 'pending' ? peer.membership.joinRequestId : undefined;
+				this.clearResume(session);
 				this.removeParticipant(connectionId, peer, session);
 				const response = reply('session.left', { sessionId: session.id, participantId: peer.participantId });
 				this.peers.get(session.hostConnectionId)?.send(cancelled
@@ -207,6 +244,7 @@ export class SessionManager {
 				if (!guest || guest.participantId !== message.payload.participantId) {
 					return this.error(requestId, 'REQUEST_NOT_FOUND', 'Approved participant was not found.');
 				}
+				this.clearResume(access);
 				this.clearPeerShares(access, guest, access.guestConnectionId!);
 				guest.membership = undefined;
 				access.guestConnectionId = undefined;
@@ -219,7 +257,8 @@ export class SessionManager {
 				if ('type' in access) { return access; }
     if (access.direct) { return this.error(requestId, 'NOT_AUTHORIZED', 'GitHub sessions require a fresh request.'); }
 				this.invites.delete(access.inviteCode);
-				access.inviteCode = randomBytes(16).toString('hex'); access.inviteExpiresAt = this.now() + INVITE_TTL_MS;
+				this.clearResume(access);
+				access.inviteCode = this.issueInvite(access.quickJoin, access.inviteCode); access.inviteExpiresAt = this.now() + INVITE_TTL_MS;
 				this.invites.set(access.inviteCode, access.id);
 				return reply('session.inviteUpdated', { sessionId: access.id, inviteCode: access.inviteCode });
 			}
@@ -245,6 +284,22 @@ export class SessionManager {
    }
 			case 'tree.list': case 'file.read': case 'source.result':
     return this.error(requestId, 'INVALID_MESSAGE', 'This operation requires asynchronous source routing.');
+   case 'codex.grant': {
+    const access = this.authorize(peer, message.payload.sessionId, requestId);
+    if ('type' in access) { return access; }
+    const { ownerId, scopeId, grantId, viewerId } = message.payload;
+    const scope = access.scopes.get(peer.participantId);
+    if (ownerId !== peer.participantId || !scope?.browse || scope.id !== scopeId) {
+     return this.error(requestId, 'SCOPE_CHANGED', 'Review your own sharing folder before granting Codex access.');
+    }
+    const viewer = connectionId === access.hostConnectionId ? access.guestConnectionId : access.hostConnectionId;
+    if (grantId && (!viewer || this.peers.get(viewer)?.participantId !== viewerId)) {
+     return this.error(requestId, 'NOT_AUTHORIZED', 'The approved teammate changed. Confirm Codex access again.');
+    }
+    this.cancelRoutes(route => route.grant !== undefined && route.scope.sessionId === access.id && route.owner === connectionId);
+    scope.codex = grantId && viewer ? { id: grantId, viewer } : undefined;
+    return reply('codex.grantChanged', message.payload);
+   }
    case 'scope.set':
 			case 'scope.clear': {
 				const access = this.authorize(peer, message.payload.sessionId, requestId);
@@ -361,10 +416,15 @@ export class SessionManager {
   if (!scope || scope.scopeId !== scopeId) { return this.error(message.requestId, 'SCOPE_CHANGED', 'The shared folder is no longer available. Refresh the tree.'); }
   const owner = this.connectionFor(session, ownerId);
   if (!owner || owner === connectionId) { return this.error(message.requestId, 'NOT_AUTHORIZED', 'Only another approved participant can browse this folder.'); }
+  const codex = (message.type === 'tree.list' || message.type === 'file.read') && message.payload.purpose === 'codex';
+  const grant = codex ? session.scopes.get(ownerId)?.codex : undefined;
+  if (codex && grant?.viewer !== connectionId) {
+   return this.error(message.requestId, 'NOT_AUTHORIZED', 'The file owner has not granted Codex access.');
+  }
   if (this.routed.size >= 200 || [...this.routed.values()].filter(route => route.viewer === connectionId).length >= 8) {
    return this.error(message.requestId, 'RATE_LIMITED', 'Too many pending reads. Wait before retrying.');
   }
-  if (query.kind === 'read' && [...session.shares.values()].filter(share => share.subscribers.has(connectionId)).length >= MAX_SUBSCRIPTIONS_PER_VIEWER
+  if (!grant && query.kind === 'read' && [...session.shares.values()].filter(share => share.subscribers.has(connectionId)).length >= MAX_SUBSCRIPTIONS_PER_VIEWER
    && !session.shares.get(sharedFileKey({ ownerId, fileId: query.fileId }))?.subscribers.has(connectionId)) {
    return this.error(message.requestId, 'SESSION_FULL', 'Close a shared tab before opening more than 10 live subscriptions.');
   }
@@ -374,11 +434,11 @@ export class SessionManager {
     const route = this.routed.get(requestId);
     route?.finish(this.error(message.requestId, 'FILE_NOT_FOUND', 'The file owner did not respond. Refresh and retry.'));
    }, 3500);
-   const route: RoutedRead = { viewer: connectionId, owner, scope, query, finish: result => {
+   const route: RoutedRead = { viewer: connectionId, owner, scope, query, grant, finish: result => {
     clearTimeout(timer); this.routed.delete(requestId); resolve({ ...result, requestId: message.requestId });
    } };
    this.routed.set(requestId, route);
-   this.peers.get(owner)!.send({ protocolVersion: PROTOCOL_VERSION, requestId, type: 'source.request', payload: { sessionId: session.id, ownerId, scopeId, query } });
+   this.peers.get(owner)!.send({ protocolVersion: PROTOCOL_VERSION, requestId, type: 'source.request', payload: { sessionId: session.id, ownerId, scopeId, query, ...(grant ? { grantId: grant.id } : {}) } });
   });
  }
 
@@ -389,6 +449,7 @@ export class SessionManager {
   const viewer = this.peers.get(route.viewer);
   const current = session && this.scopeDescription(session, route.scope.ownerId);
   if (!session || !viewer || !current || current.scopeId !== route.scope.scopeId
+   || (route.grant && session.scopes.get(current.ownerId)?.codex !== route.grant)
    || viewer.membership?.sessionId !== session.id || viewer.membership.kind === 'pending'
    || message.payload.sessionId !== session.id || message.payload.scopeId !== current.scopeId) {
    route.finish(this.error(message.requestId, 'SCOPE_CHANGED', 'Sharing scope changed during the request.'));
@@ -413,6 +474,10 @@ export class SessionManager {
    const snapshot = result.snapshot;
    if (snapshot.sessionId !== session.id || snapshot.ownerId !== current.ownerId || snapshot.scopeId !== current.scopeId
     || snapshot.fileId !== route.query.fileId || snapshot.generation !== route.query.generation || pathDenial(snapshot.relativePath, rules)) { return invalid(); }
+   if (route.grant) {
+    route.finish({ protocolVersion: PROTOCOL_VERSION, requestId: message.requestId, type: 'document.snapshot', payload: snapshot });
+    return { protocolVersion: PROTOCOL_VERSION, requestId: message.requestId, type: 'source.accepted', payload: { sessionId: session.id } };
+   }
    const key = sharedFileKey(snapshot); let share = session.shares.get(key);
    if (!share?.subscribers.has(route.viewer) && [...session.shares.values()].filter(value => value.subscribers.has(route.viewer)).length >= MAX_SUBSCRIPTIONS_PER_VIEWER) {
     route.finish(this.error(message.requestId, 'SESSION_FULL', 'Close a shared tab before opening more than 10 live subscriptions.'));
@@ -465,7 +530,10 @@ export class SessionManager {
 				this.endSession(session, randomUUID(), connectionId);
 			} else {
 				const cancelled = peer.membership?.kind === 'pending' ? peer.membership.joinRequestId : undefined;
-				this.removeParticipant(connectionId, peer, session);
+				if (peer.membership?.kind === 'member' && session.resumeCode) {
+     session.resumeExpiresAt = this.now() + INVITE_TTL_MS;
+    }
+    this.removeParticipant(connectionId, peer, session);
 				this.peers.get(session.hostConnectionId)?.send(cancelled
 					? { protocolVersion: PROTOCOL_VERSION, requestId: randomUUID(), type: 'session.joinCancelled', payload: { sessionId: session.id, joinRequestId: cancelled } }
 					: { protocolVersion: PROTOCOL_VERSION, requestId: randomUUID(),
@@ -475,6 +543,24 @@ export class SessionManager {
 		this.peers.delete(connectionId);
 		this.reserved.delete(connectionId);
 	}
+
+ private issueInvite(quickJoin?: boolean, previous?: string): string {
+  let code: string;
+  do { code = quickJoin ? String(randomInt(1_000_000)).padStart(6, '0') : randomBytes(16).toString('hex'); }
+  while (code === previous || this.invites.has(code));
+  return code;
+ }
+
+ private clearResume(session: Session): void {
+  if (session.resumeCode) { this.invites.delete(session.resumeCode); }
+  session.resumeCode = undefined;
+  session.resumeExpiresAt = undefined;
+ }
+
+ private peerProfile(peer: Peer, includeAvatar?: boolean) {
+  return { peerId: peer.participantId, peerName: peer.displayName ?? 'Participant',
+   ...(includeAvatar && peer.profile ? { peerAvatar: peer.profile.avatarUrl } : {}) };
+ }
 
 	private authorize(peer: Peer, sessionId: string, requestId: string, hostOnly = false): Session | ServerMessage {
 		const session = this.sessions.get(sessionId);
@@ -500,6 +586,7 @@ export class SessionManager {
 
 	private endSession(session: Session, requestId: string, exceptConnectionId: string): void {
 		this.invites.delete(session.inviteCode);
+		this.clearResume(session);
 		this.sessions.delete(session.id);
 		this.cancelRoutes(route => route.scope.sessionId === session.id);
 		for (const [id, peer] of this.peers) {
@@ -544,6 +631,9 @@ export class SessionManager {
 	private clearPeerShares(session: Session, peer: Peer, connectionId: string): void {
 		this.withdrawScope(session, peer.participantId);
 		session.scopes.delete(peer.participantId);
+  for (const scope of session.scopes.values()) {
+   if (scope.codex?.viewer === connectionId) { scope.codex = undefined; }
+  }
 		this.cancelRoutes(route => route.viewer === connectionId || route.owner === connectionId);
 		for (const [key, share] of session.shares) {
 			share.subscribers.delete(connectionId);

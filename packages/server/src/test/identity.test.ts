@@ -24,7 +24,7 @@ test('verified readiness creates exactly one session and preserves legacy invite
   const headers = new Headers(options?.headers);
   if (path.pathname === '/auth/v1/user') {
    const id = trusted.get(headers.get('authorization')?.slice(7) ?? '');
-   return id ? Response.json({ id, identities: [{ provider: 'github' }] }) : new Response(null, { status: 401 });
+   return id ? Response.json({ id, identities: [{ provider: 'github', id: id === hostId ? '101' : '102', identity_data: { user_name: id === hostId ? 'VerifiedHost' : 'VerifiedGuest' } }] }) : new Response(null, { status: 401 });
   }
   assert.equal(headers.get('apikey'),'sb_secret_test');
   if (path.pathname === '/rest/v1/session_requests') {
@@ -43,7 +43,7 @@ test('verified readiness creates exactly one session and preserves legacy invite
  assert.deepEqual(await (await fetch(base + '/identity/config')).json(), { url, publishableKey: 'sb_publishable_test' });
  const connect = async (accessToken?: string) => {
   const socket = io(base, { transports: ['websocket'], forceNew: true, autoConnect: false, reconnection: false,
-   timeout: 2000, auth: accessToken === undefined ? {} : { accessToken, username: 'Forged', userId: hostId } });
+   timeout: 2000, auth: accessToken === undefined ? {} : { accessToken, username: 'Forged', userId: hostId, peerProfiles: true } });
   sockets.push(socket);
   const connected = new Promise<void>((resolve, reject) => {
    socket.once('connect',resolve); socket.once('connect_error',reject);
@@ -84,6 +84,7 @@ test('verified readiness creates exactly one session and preserves legacy invite
  assert.ok(joined[0].type==='session.connected' && joined[1].type==='session.connected');
  assert.equal(joined[0].payload.peerName,'VerifiedGuest');
  assert.equal(joined[1].payload.peerName,'VerifiedHost');
+ assert.equal(joined[1].payload.peerAvatar,'https://avatars.githubusercontent.com/u/101');
  const { sessionId, participantId } = joined[0].payload;
  assert.equal(joined[1].payload.sessionId,sessionId);
  assert.notEqual(sessionId,legacy.payload.sessionId);
@@ -101,6 +102,19 @@ test('verified readiness creates exactly one session and preserves legacy invite
   assert.equal((await send(viewer,'file.open',{ sessionId,ownerId,fileId })).type,'document.snapshot');
  }
  assert.equal((await send(host,'session.end',{ sessionId })).type,'session.ended');
+ const inviteHost = await connect(hostToken), inviteGuest = await connect(guestToken);
+ const inviteSession = await send(inviteHost,'session.create',{ displayName: 'Forged host', quickJoin: true });
+ assert.equal(inviteSession.type,'session.created');
+ if (inviteSession.type !== 'session.created') { throw new Error('Invite was not created.'); }
+ const hostNotice = event(inviteHost);
+ const admission = await send(inviteGuest,'session.join',{ inviteCode: inviteSession.payload.inviteCode, displayName: 'Forged guest' });
+ assert.ok(admission.type === 'session.admitted');
+ assert.equal(admission.payload.peerName,'VerifiedHost');
+ assert.equal(admission.payload.peerAvatar,'https://avatars.githubusercontent.com/u/101');
+ const peerJoined = await hostNotice;
+ assert.ok(peerJoined.type === 'session.peerJoined');
+ assert.equal(peerJoined.payload.peerName,'VerifiedGuest');
+ assert.equal(peerJoined.payload.peerAvatar,'https://avatars.githubusercontent.com/u/102');
  assert.equal(await ready(await connect(hostToken)),'unavailable');
  assert.equal(await guest.timeout(2000).emitWithAck('pairbridge:identityRefresh',hostToken),false);
 });

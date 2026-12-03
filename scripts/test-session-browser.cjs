@@ -53,21 +53,48 @@ async function main() {
   await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
   await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
   assert.equal(await evaluate('document.activeElement.id'),'name');
-  await evaluate(`for(const [key,value] of Object.entries({invite:'demo_invite',name:'Developer B'})){const input=document.getElementById(key);input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));}document.getElementById('join').requestSubmit();`);
-  assert.deepEqual((await last()).input,{inviteCode:'demo_invite',displayName:'Developer B'});
+  await evaluate(`for(const [key,value] of Object.entries({invite:'012345',name:'Developer B'})){const input=document.getElementById(key);input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));}document.getElementById('join').requestSubmit();`);
+  assert.deepEqual((await last()).input,{inviteCode:'012345',displayName:'Developer B'});
   const pendingModel={...base,state:{kind:'pending'},title:'Waiting for approval',actions:['cancelJoin']};
   await render(pendingModel);await click('[data-action="cancelJoin"]');assert.equal((await last()).action,'cancelJoin');
   const hostile='<img src=x onerror="window.injected=true">';
   const host={...base,state:{kind:'host',inviteCode:'8fd97b7f1a3aa03d80158701d31fff4c'},title:'Session active · Host',folder:'demo',requests:[{joinRequestId:'request1',displayName:hostile}],actions:['reviewJoinRequests','copyInviteCode','refreshInvite','endSession','configureSharing','shareFiles']};
   await render(host);assert.equal(await evaluate('window.injected'),undefined);
+  await click('[popovertarget="invite-requests"]');
+  assert.ok(await evaluate('document.getElementById("invite-requests").matches(":popover-open")'));
   await click('[data-action="approve"]');assert.deepEqual((await last()).input,{joinRequestId:'request1',approve:true});
   host.requests[0].displayName='Alex';
-  const review={folder:'/tmp/demo',relay:'http://127.0.0.1:43123',entries:[{path:'src/demo.ts',allowed:true,reason:''},{path:'.env',allowed:false,reason:'Sensitive file'}],mandatory:['.env'],generated:['node_modules'],additional:[],gitignore:true,truncated:false};
+  const review={id:'review-demo',folder:'/tmp/demo',relay:'http://127.0.0.1:43123',entries:[{path:'src/demo.ts',allowed:true,reason:''},{path:'.env',allowed:false,reason:'Sensitive file'}],mandatory:['.env'],generated:['node_modules'],additional:[],gitignore:true,truncated:false};
   await render({...base,busy:true},review);assert.equal(await evaluate('document.querySelector(' + JSON.stringify('[data-action="review:confirm"]') + ').disabled'),false);
   await click('[data-action="review:confirm"]');assert.equal((await last()).choice,'confirm');
+  assert.equal((await last()).reviewId,'review-demo');
+  assert.equal(await evaluate(`document.querySelector('[data-action="review:confirm"]').textContent`),'Start session');
   const member={...base,state:{kind:'member'},title:'Session active · Participant',actions:['configureSharing','leaveSession']};
   const photo = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><rect width="60" height="40" fill="gold"/></svg>');
-  const signedIn = {...base,connections:{busy:false,profile:{username:'alice',avatar_url:photo},profiles:[{user_id:'bob',username:'bob',avatar_url:photo}]}};
+  const signedIn = {...base,connections:{busy:false,online:true,profile:{username:'alice',avatar_url:photo},profiles:[{user_id:'bob',username:'bob',avatar_url:photo,online:true}],requests:[{id:'incoming_request',username:'charlie',status:'pending',incoming:true,peer_online:false}]}};
+  await render(signedIn);
+  assert.equal(await evaluate('document.querySelectorAll(".online-dot").length'),2);
+  assert.equal(await evaluate('document.querySelector("#github-search button").getAttribute("aria-label")'),'Search GitHub users');
+  assert.ok(await evaluate('(()=>{const input=document.querySelector("#github-username").getBoundingClientRect();const button=document.querySelector("#github-search button").getBoundingClientRect();return button.top>=input.top && button.bottom<=input.bottom;})()'));
+  assert.equal(await evaluate('document.querySelector("#session-requests").matches(":popover-open")'),false);
+  await click('#requests-toggle');
+  assert.ok(await evaluate('document.querySelector("#session-requests").matches(":popover-open")'));
+  await render(signedIn);
+  assert.ok(await evaluate('document.querySelector("#session-requests").matches(":popover-open")'));
+  await click('#session-requests [data-action=githubAccept]');
+  assert.equal((await last()).input,'incoming_request');
+  await render(signedIn);
+  await click('#session-requests [popovertargetaction=hide]');
+  await click('[data-action=joinForm]');
+  assert.equal(await evaluate('document.querySelector("#name") === null'),true);
+  await evaluate(`const field=document.querySelector('#invite');field.value='000123';field.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#join').requestSubmit();`);
+  assert.deepEqual((await last()).input,{inviteCode:'000123'});
+  await render({...member, peer:'alice',peerAvatar:photo,connections:signedIn.connections});
+  assert.ok(await evaluate('document.querySelectorAll(".person")[1].textContent.includes("@alice") && !!document.querySelectorAll(".person")[1].querySelector("img.avatar")'));
+  assert.equal(await evaluate('document.querySelector("[data-action=leaveSession]").getAttribute("aria-label")'),'Leave session');
+  assert.equal(await evaluate('document.querySelector(".action-bar") === null'),true);
+  await click('[data-action=leaveSession]');
+  assert.equal((await last()).action,'leaveSession');
   const scenes=[['idle',base],['host',{...host,requests:[]}],['participant',member],['waiting',pendingModel],['approval',host],['disconnected',{...base,state:{kind:'idle',reason:'disconnected'},title:'Disconnected · content unavailable',detail:'Reconnect with fresh approval.',canReconnect:true,actions:['startSession','joinSession','reconnectSession']}],['github-profile',signedIn]];
   for(const theme of ['dark','light','high-contrast']) {
    await evaluate(`document.body.className='vscode-${theme}';document.documentElement.style.cssText=${JSON.stringify('--vscode-font-family:Ubuntu,Arial,sans-serif;--vscode-foreground:#e8ebef;--vscode-sideBar-background:#181b20;--vscode-descriptionForeground:#abb4c2;--vscode-editorWidget-background:#20242b;--vscode-widget-border:#333a45;--vscode-button-background:#2875d5;--vscode-button-foreground:#fff;--vscode-button-secondaryBackground:#20242b;--vscode-button-secondaryForeground:#e8ebef;--vscode-textLink-foreground:#7ab4ff;--vscode-list-inactiveSelectionBackground:#243b58;--vscode-input-background:#101215;--vscode-input-foreground:#e8ebef;--vscode-focusBorder:#7ab4ff;--vscode-testing-iconPassed:#7dddb5;--vscode-errorForeground:#f4a1a1;--vscode-editorWarning-foreground:#f0cb82;--vscode-contrastBorder:#fff')};`);
@@ -129,7 +156,7 @@ async function main() {
    assert.ok(welcome.contents.startsWith('No files shared yet.'));
    assert.ok(!welcome.contents.includes('command:'));
   }
-  console.log('PASS: join/cancel/approval, escaping, keyboard navigation, management, 42 scene/theme/width layouts, round GitHub avatars, real logo, empty placeholders, policy popover, unavailable actions and fixed review buttons across 9 narrow/short viewports. Screenshots: '+output);
+  console.log('PASS: six-digit join, signed-in identity, inline search, request popover, presence, session exit, legacy approval, escaping, keyboard navigation, management, 42 scene/theme/width layouts, round GitHub avatars, real logo, empty placeholders, policy popover, unavailable actions and fixed review buttons across 9 narrow/short viewports. Screenshots: '+output);
  } finally {socket?.close();browser.kill('SIGTERM');await new Promise(resolve=>server.close(resolve));}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

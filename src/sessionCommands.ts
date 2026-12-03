@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { PAIRBRIDGE_HOSTED_RELAY, quickInviteSchema } from '@pairbridge/protocol';
 import { DiagnosticBuffer } from './diagnostics';
 import { SessionView } from './sessionView';
 import { Connections, connectionActions } from './connections';
@@ -9,8 +10,9 @@ import { SharedTree, SharedTreeNode } from './sharedTree';
 import { remoteEditorIdentity } from './remoteEditorIdentity';
 import { SessionClient } from './sessionClient';
 import { FileSharing } from './fileSharing';
+import { registerCodexCommands } from './codexCommands';
 import { actionContext, availableSessionActions, sessionActions, type SessionAction } from './sessionActions';
-import { chooseAndReviewScope, chooseFolder, startReviewedSession } from './sharingSetup';
+import { chooseAndReviewScope, chooseFolder, reviewDialog, startReviewedSession } from './sharingSetup';
 
 export function registerSessionCommands(context: vscode.ExtensionContext): void {
 	const client = new SessionClient();
@@ -24,6 +26,7 @@ export function registerSessionCommands(context: vscode.ExtensionContext): void 
  const pruneTimer = setInterval(refreshDiagnostics,60000);
  context.subscriptions.push(output,{dispose:()=>{ clearInterval(pruneTimer); diagnostics.clear(); }});
 	const sharing = new FileSharing(client, message => report(message,'sharing'));
+	registerCodexCommands(context, client, sharing);
 	const tree = new SharedTree(client, sharing);
 	const view = vscode.window.createTreeView('pairbridge.sharedFiles', { treeDataProvider: tree, showCollapseAll: true });
 	const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
@@ -60,24 +63,33 @@ export function registerSessionCommands(context: vscode.ExtensionContext): void 
 		}
 		busy = true; renderStatus();
 		try { await action(input); } catch (error) {
-			report(error);
+			report(error, ['configureSharing', 'shareCurrentFile', 'shareFiles'].includes(id.slice('pairbridge.'.length)) ? 'sharing' : 'session');
 		} finally { busy = false; renderStatus(); }
 	});
-	const displayName = () => vscode.window.showInputBox({
+	const displayName = () => connections.model.profile?.username ?? vscode.window.showInputBox({
 		prompt: 'Your display name (shown to the other participant)', value: 'Developer',
 		validateInput: value => value.trim().length > 0 && value.length <= 80 ? undefined : 'Enter a name from 1 to 80 characters.'
 	});
 	const connect = async () => {
 		if (client.state.kind !== 'idle') { throw new Error('Leave or end the current session before starting another.'); }
 		connecting = true; renderStatus();
-  try { await client.connect(vscode.workspace.getConfiguration('pairbridge').get<string>('serverUrl', 'https://pairbridge-relay.onrender.com')); } finally { connecting=false; renderStatus(); }
+  try {
+   const url = vscode.workspace.getConfiguration('pairbridge').get<string>('serverUrl', PAIRBRIDGE_HOSTED_RELAY);
+   await client.connect(url, await connections.tokenForRelay(url));
+  } finally { connecting=false; renderStatus(); }
 	};
 	const ensureScope = async () => {
 		if (sharing.reviewedScope) { return true; }
 		const scope = await reviewScope(); if (!scope) { return false; }
 		await sharing.setScope(scope); return true;
 	};
-	const reviewScope = () => chooseAndReviewScope({ chooseFolder, confirm: review => sessionView!.confirmReview(review) }, client.state.kind === 'idle' ? undefined : client.endpoint);
+ const reviewScope = async () => {
+  const epoch = client.connectionEpoch;
+  const scope = await chooseAndReviewScope({ chooseFolder, confirm: review => sessionView?.confirmReview(review) ?? reviewDialog(review) },
+   client.state.kind === 'idle' ? undefined : client.endpoint);
+  if (scope && client.connectionEpoch !== epoch) { throw new Error('Session changed while reviewing the folder.'); }
+  return scope;
+ };
 	client.on('state', renderStatus);
 	context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(renderStatus), sharing.onDidChangeShares(renderStatus));
 	client.on('disconnected', () => { if(client.state.kind==='idle' && client.state.reason==='disconnected') { report({code:'CONNECTION_LOST'},'connection'); } });
@@ -106,15 +118,16 @@ export function registerSessionCommands(context: vscode.ExtensionContext): void 
 	context.subscriptions.push(client, status, sharing,
   command('pairbridge.reconnectSession', async () => {
    connecting=true; renderStatus();
-   try { await client.reconnectAndRejoin(); } finally { connecting=false; renderStatus(); }
-   void vscode.window.showInformationMessage('Rejoin requested. Fresh host approval is required. Still-authorized open files resync after approval; your own folder must be reviewed again.');
+   const direct = client.reconnectsDirectly;
+   try { await client.reconnectAndRejoin(await connections.tokenForRelay(client.endpoint)); } finally { connecting=false; renderStatus(); }
+   void vscode.window.showInformationMessage(direct ? 'Rejoined. Review your folder again if you want to share it.' : 'Rejoin requested. Waiting for host approval.');
   }),
   command('pairbridge.revokeParticipant', async () => {
    const participant = client.approvedParticipant; if (!participant) { return; }
    const choice = await vscode.window.showQuickPick(['Revoke access', 'Cancel'], { placeHolder: `Remove ${participant.displayName}? Reads and sharing stop in both directions. Previously copied text cannot be recalled.` });
    if (choice !== 'Revoke access' || client.approvedParticipant?.participantId !== participant.participantId) { return; }
    await client.revokeParticipant();
-   void vscode.window.showInformationMessage('Participant access revoked. They need a fresh join request and approval to return.');
+   void vscode.window.showInformationMessage('Participant access revoked. Share a new invite if you want to connect again.');
   }),
 		command('pairbridge.configureSharing', async () => {
 			const scope = await reviewScope();
@@ -165,23 +178,31 @@ export function registerSessionCommands(context: vscode.ExtensionContext): void 
 		command('pairbridge.startSession', async () => {
 			const scope = await reviewScope(); if (!scope) { return; }
 			const name = await displayName(); if (name === undefined) { return; }
-			await startReviewedSession(client, sharing, scope, name.trim(), connect);
+			await startReviewedSession(client, sharing, scope, name.trim(), connect, true);
 			if (client.state.kind !== 'host') { return; }
 			const inviteCode = client.state.inviteCode;
 			void vscode.window.showInformationMessage('Session started. Copy the invite to share it privately.', 'Copy Invite Code')
 				.then(choice => { if (choice) { return vscode.env.clipboard.writeText(inviteCode); } return undefined; });
 		}),
-		command('pairbridge.joinSession', async input => {
+  command('pairbridge.joinSession', async input => {
    const form = input && typeof input === 'object' ? input as Record<string, unknown> : undefined;
-			const inviteCode = form ? form.inviteCode : await vscode.window.showInputBox({ prompt: 'Enter the invite code from the session host',
-				validateInput: value => /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value.trim()) ? undefined : 'Enter a valid invite code.' });
-			if (inviteCode === undefined) { return; }
-   if (typeof inviteCode !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(inviteCode.trim())) { throw new Error('Enter a valid invite code.'); }
-			const name = form ? form.displayName : await displayName(); if (name === undefined) { return; }
+   const validInvite = (value: string) => quickInviteSchema.safeParse(value).success || /^[a-f0-9]{32}$/.test(value);
+   const inviteCode = form ? form.inviteCode : await vscode.window.showInputBox({
+    prompt: 'Enter the six-digit invite from the session host',
+    validateInput: value => validInvite(value.trim()) ? undefined : 'Enter a six-digit invite code.'
+   });
+   if (inviteCode === undefined) { return; }
+   if (typeof inviteCode !== 'string' || !validInvite(inviteCode.trim())) { throw new Error('Enter a six-digit invite code.'); }
+   const name = connections.model.profile?.username ?? (form ? form.displayName : await displayName());
+   if (name === undefined) { return; }
    if (typeof name !== 'string' || !name.trim() || name.length > 80) { throw new Error('Enter a name from 1 to 80 characters.'); }
-			await connect(); await client.join(inviteCode.trim(), name.trim());
-			void vscode.window.showInformationMessage('Join request sent. Waiting for host approval.');
-		}),
+   await connect();
+   const code = inviteCode.trim();
+   const result = await client.join(code, name.trim(), quickInviteSchema.safeParse(code).success);
+   void vscode.window.showInformationMessage(result.type === 'session.admitted'
+    ? 'Joined PairBridge. Browse shared files or review your own folder to share it.'
+    : 'Join request sent. Waiting for host approval.');
+  }),
 		command('pairbridge.reviewJoinRequests', async input => {
 			if (client.state.kind !== 'host') { throw new Error('Only the session host can review join requests.'); }
 			if (!client.pendingRequests.length) { void vscode.window.showInformationMessage('No pending join requests.'); return; }
@@ -254,7 +275,8 @@ export function registerSessionCommands(context: vscode.ExtensionContext): void 
  sessionView = new SessionView(context.extensionUri, () => sessionViewModel({
   state: client.state, busy, connecting, actions: [...allowed()],
   folder: sharing.reviewedScope ? basename(sharing.reviewedScope.root) : undefined,
-  requests: client.pendingRequests, peer: client.approvedParticipant?.displayName, canReconnect: client.canReconnect,
+  requests: client.pendingRequests, peer: client.approvedParticipant?.displayName, peerAvatar: client.approvedParticipant?.avatarUrl,
+  canReconnect: client.canReconnect, reconnectsDirectly: client.reconnectsDirectly,
   connections: connections.model
  }), async (action,input) => {
   try {

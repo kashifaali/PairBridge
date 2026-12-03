@@ -13,6 +13,8 @@ export interface SessionViewModel {
  folder?: string;
  requests: { joinRequestId: string; displayName: string }[];
  peer?: string;
+ peerAvatar?: string;
+ reconnectsDirectly?: boolean;
  canReconnect: boolean;
  connections?: ConnectionsModel;
 }

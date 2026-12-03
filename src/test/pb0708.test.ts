@@ -113,12 +113,12 @@ suite('PB-07/PB-08 reviewed setup and native end-to-end', function () {
   await until(() => sharing.ownedFiles.length === 1, 'Retargeted source stayed shared');
   assert.equal(sharing.ownedFiles[0].relativePath, 'file-2.ts'); assert.ok(sharing.reviewedScope);
  });
- test('two native VS Code processes complete bidirectional sharing, root switch and session cleanup', async () => {
-  await startReviewedSession(client, sharing, (await reviewRoot(root)).scope, 'E2E Host');
+ test('two native processes join with six digits, review the guest folder, and share both ways', async () => {
+  await startReviewedSession(client, sharing, (await reviewRoot(root)).scope, 'E2E Host', undefined, true);
   for (let i = 1; i <= 3; i++) { await sharing.shareUri(vscode.Uri.file(join(root, 'file-' + i + '.ts'))); }
   const state = client.state; if (state.kind !== 'host') { throw new Error('Host missing'); }
   await writeFile(join(directory, 'control.json'), JSON.stringify({ url, invite: state.inviteCode, root: join(directory, 'guest') }), { mode: 0o600 });
-  client.on('message', message => { if (message.type === 'session.approvalRequested') { void client.decide(message.payload.joinRequestId, true); } });
+  assert.match(state.inviteCode, /^\d{6}$/);
   const environment = { ...process.env, PAIRBRIDGE_E2E_DIRECTORY: directory };
   for (const key of ['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'VSCODE_INSPECTOR_OPTIONS', 'VSCODE_IPC_HOOK_CLI']) { delete (environment as Record<string, string | undefined>)[key]; }
   child = spawn(process.execPath, ['--new-window', '--disable-extensions', '--skip-welcome', '--skip-release-notes',

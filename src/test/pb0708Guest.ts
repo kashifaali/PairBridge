@@ -20,7 +20,10 @@ export async function run(): Promise<void> {
  const client = new SessionClient(); const reports: string[] = []; const sharing = new FileSharing(client, message => reports.push(message));
  const mark = async (stage: string) => writeFile(join(directory, 'guest-' + stage + '.json'), JSON.stringify({ stage }), { mode: 0o600 });
  try {
-  await client.connect(control.url); await client.join(control.invite, 'E2E Guest');
+  await client.connect(control.url); const joined = await client.join(control.invite, 'E2E Guest', true);
+  assert.equal(joined.type, 'session.admitted');
+  assert.equal(client.approvedParticipant?.displayName, 'E2E Host');
+  assert.equal(client.pendingRequests.length, 0);
   await until(() => client.state.kind === 'member' && client.availableFiles.length === 3, 'Guest did not receive approved catalogue');
   const scope = await chooseAndReviewScope({ chooseFolder: async () => control.root, confirm: async review => {
    assert.ok(review.entries.some(entry => entry.path === '.env' && !entry.allowed)); return 'confirm';

@@ -22,6 +22,12 @@ The relay stores session state and active shared buffers in process memory. It h
 
 The relay also processes connection addresses and request counts for connection and abuse controls. Render and its infrastructure providers may process network metadata and operational logs under their policies. See https://render.com/privacy.
 
+## Optional Codex reads
+
+Owners explicitly allow a teammate to send eligible source from their reviewed folder and selected shares to Codex. This includes the latest editor content, including unsaved edits. PairBridge requests code on demand. The MCP connection uses a user-private local socket, and the relay forwards the authorized request through the active PairBridge session without creating a live-tab subscription. PairBridge applies the reviewed folder policy and checks for common credential patterns. Those checks can miss secrets.
+
+Revoking Codex reads, withdrawing the folder, losing membership, or ending the session blocks future requests. Code already returned can remain in the teammate’s Codex chat or generated output and is subject to the teammate’s Codex account settings and OpenAI terms.
+
 ## Local diagnostics
 
 PairBridge keeps up to 100 diagnostic code records in memory, expiring after 30 minutes. These records omit source text, paths and invite codes. You can clear them through Clear Diagnostics. VS Code and the operating system may have their own logs and policies.
