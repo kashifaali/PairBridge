@@ -1,5 +1,5 @@
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
-import { parseClientMessage, PROTOCOL_VERSION, MAX_SHARED_FILES_PER_OWNER, MAX_SUBSCRIPTIONS_PER_VIEWER, INVITE_TTL_MS, pathDenial, sharedFileKey, type SharingRules, type ErrorCode, type ServerMessage, type DocumentSnapshot, type SourceQuery, type ClientMessage, type SharedScope } from '@pairbridge/protocol';
+import { parseClientMessage, PROTOCOL_VERSION, MAX_SHARED_FILES_PER_OWNER, MAX_SUBSCRIPTIONS_PER_VIEWER, INVITE_TTL_MS, pathDenial, sharedFileKey, type SharingRules, type ErrorCode, type ServerMessage, type DocumentSnapshot, type SourceQuery, type ClientMessage, type SharedScope, type SharedFile } from '@pairbridge/protocol';
 import type { VerifiedIdentity } from './identity';
 
 type Membership = { kind: 'host' | 'member'; sessionId: string }
@@ -15,7 +15,7 @@ interface Peer {
 }
 interface PendingJoin { connectionId: string; requestId: string }
 interface SharedDocument { snapshot: DocumentSnapshot['payload']; subscribers: Set<string>; lazy?: boolean }
-interface CodexGrant { id: string; viewer: string }
+interface AssistantGrant { id: string; viewer: string; cancellation: AbortController }
 interface Session {
 	shares: Map<string, SharedDocument>;
 	id: string;
@@ -25,14 +25,14 @@ interface Session {
  resumeCode?: string;
  resumeExpiresAt?: number;
 	inviteExpiresAt: number;
-	scopes: Map<string, { id: string; rules: SharingRules; browse?: boolean; label?: string; codex?: CodexGrant }>;
+	scopes: Map<string, { id: string; rules: SharingRules; browse?: boolean; label?: string; assistant?: AssistantGrant }>;
 	hostConnectionId: string;
 	guestConnectionId?: string;
 	pending: Map<string, PendingJoin>;
 }
 
 interface RoutedRead {
- viewer: string; owner: string; scope: SharedScope; query: SourceQuery; grant?: CodexGrant;
+ viewer: string; owner: string; scope: SharedScope; query: SourceQuery; grant?: AssistantGrant;
  finish: (message: ServerMessage) => void;
 }
 
@@ -270,6 +270,7 @@ export class SessionManager {
     if (!scope || scope.id !== message.payload.scopeId) { return this.error(requestId, 'SCOPE_CHANGED', 'Sharing scope changed.'); }
     if (message.type === 'tree.changed') {
      const invalidated = new Set(message.payload.invalidated ?? []);
+     if (invalidated.size) { this.invalidateAssistantReads(scope.assistant); }
      this.cancelRoutes(route => route.scope.ownerId === peer.participantId && route.scope.scopeId === scope.id && (route.query.kind === 'tree' || invalidated.has(route.query.fileId)));
      for (const [key, share] of access.shares) { if (share.snapshot.ownerId === peer.participantId && invalidated.has(share.snapshot.fileId)) { this.removeShare(access, key, 'stopped'); } }
      const result = reply('tree.changed', message.payload); this.notifyMembers(access, result, connectionId); return result;
@@ -284,21 +285,22 @@ export class SessionManager {
    }
 			case 'tree.list': case 'file.read': case 'source.result':
     return this.error(requestId, 'INVALID_MESSAGE', 'This operation requires asynchronous source routing.');
-   case 'codex.grant': {
+   case 'assistant.grant': {
     const access = this.authorize(peer, message.payload.sessionId, requestId);
     if ('type' in access) { return access; }
     const { ownerId, scopeId, grantId, viewerId } = message.payload;
     const scope = access.scopes.get(peer.participantId);
     if (ownerId !== peer.participantId || !scope?.browse || scope.id !== scopeId) {
-     return this.error(requestId, 'SCOPE_CHANGED', 'Review your own sharing folder before granting Codex access.');
+     return this.error(requestId, 'SCOPE_CHANGED', 'Review your own sharing folder before granting Ask PairBridge access.');
     }
     const viewer = connectionId === access.hostConnectionId ? access.guestConnectionId : access.hostConnectionId;
     if (grantId && (!viewer || this.peers.get(viewer)?.participantId !== viewerId)) {
-     return this.error(requestId, 'NOT_AUTHORIZED', 'The approved teammate changed. Confirm Codex access again.');
+     return this.error(requestId, 'NOT_AUTHORIZED', 'The approved teammate changed. Confirm Ask PairBridge access again.');
     }
     this.cancelRoutes(route => route.grant !== undefined && route.scope.sessionId === access.id && route.owner === connectionId);
-    scope.codex = grantId && viewer ? { id: grantId, viewer } : undefined;
-    return reply('codex.grantChanged', message.payload);
+    scope.assistant?.cancellation.abort();
+    scope.assistant = grantId && viewer ? { id: grantId, viewer, cancellation: new AbortController() } : undefined;
+    return reply('assistant.grantChanged', message.payload);
    }
    case 'scope.set':
 			case 'scope.clear': {
@@ -387,7 +389,7 @@ export class SessionManager {
 
  // Source I/O is asynchronous. Legacy selected-file requests remain synchronous
  // for protocol experiments, while the transport always uses this entry point.
- async request(connectionId: string, input: unknown): Promise<ServerMessage> {
+ async request(connectionId: string, input: unknown, internal = true): Promise<ServerMessage> {
   const parsed = parseClientMessage(input);
   if (!parsed.ok) { return this.handle(connectionId, input); }
   const message = parsed.value;
@@ -416,10 +418,10 @@ export class SessionManager {
   if (!scope || scope.scopeId !== scopeId) { return this.error(message.requestId, 'SCOPE_CHANGED', 'The shared folder is no longer available. Refresh the tree.'); }
   const owner = this.connectionFor(session, ownerId);
   if (!owner || owner === connectionId) { return this.error(message.requestId, 'NOT_AUTHORIZED', 'Only another approved participant can browse this folder.'); }
-  const codex = (message.type === 'tree.list' || message.type === 'file.read') && message.payload.purpose === 'codex';
-  const grant = codex ? session.scopes.get(ownerId)?.codex : undefined;
-  if (codex && grant?.viewer !== connectionId) {
-   return this.error(message.requestId, 'NOT_AUTHORIZED', 'The file owner has not granted Codex access.');
+  const assistant = (message.type === 'tree.list' || message.type === 'file.read') && message.payload.purpose === 'assistant';
+  const grant = assistant ? session.scopes.get(ownerId)?.assistant : undefined;
+  if (assistant && (!internal || grant?.viewer !== connectionId)) {
+   return this.error(message.requestId, 'NOT_AUTHORIZED', 'The file owner has not granted Ask PairBridge access.');
   }
   if (this.routed.size >= 200 || [...this.routed.values()].filter(route => route.viewer === connectionId).length >= 8) {
    return this.error(message.requestId, 'RATE_LIMITED', 'Too many pending reads. Wait before retrying.');
@@ -442,6 +444,22 @@ export class SessionManager {
   });
  }
 
+ assistantAccess(viewer: string, sessionId: string): { scope: SharedScope; signal: AbortSignal; selected: SharedFile[] } | undefined {
+  const peer = this.peers.get(viewer);
+  if (!peer) { return; }
+  const session = this.authorize(peer, sessionId, 'assistant');
+  if ('type' in session) { return; }
+  const teammate = this.peers.get((session.hostConnectionId === viewer ? session.guestConnectionId : session.hostConnectionId) ?? '');
+  if (!teammate) { return; }
+  const scope = this.scopeDescription(session, teammate.participantId);
+  const grant = session.scopes.get(teammate.participantId)?.assistant;
+  if (!scope || grant?.viewer !== viewer || grant.cancellation.signal.aborted) { return; }
+  const selected = [...session.shares.values()]
+   .filter(share => !share.lazy && share.snapshot.scopeId === scope.scopeId && share.snapshot.ownerId === scope.ownerId)
+   .map(share => this.available(share.snapshot, 'assistant').payload);
+  return { scope, signal: grant.cancellation.signal, selected };
+ }
+
  private acceptSource(connectionId: string, message: Extract<ClientMessage, { type: 'source.result' }>): ServerMessage {
   const route = this.routed.get(message.requestId);
   if (!route || route.owner !== connectionId) { return this.error(message.requestId, 'REQUEST_NOT_FOUND', 'Source request is no longer pending.'); }
@@ -449,7 +467,7 @@ export class SessionManager {
   const viewer = this.peers.get(route.viewer);
   const current = session && this.scopeDescription(session, route.scope.ownerId);
   if (!session || !viewer || !current || current.scopeId !== route.scope.scopeId
-   || (route.grant && session.scopes.get(current.ownerId)?.codex !== route.grant)
+   || (route.grant && session.scopes.get(current.ownerId)?.assistant !== route.grant)
    || viewer.membership?.sessionId !== session.id || viewer.membership.kind === 'pending'
    || message.payload.sessionId !== session.id || message.payload.scopeId !== current.scopeId) {
    route.finish(this.error(message.requestId, 'SCOPE_CHANGED', 'Sharing scope changed during the request.'));
@@ -510,7 +528,13 @@ export class SessionManager {
  private cancelRoutes(predicate: (route: RoutedRead) => boolean): void {
   for (const route of [...this.routed.values()]) { if (predicate(route)) { route.finish(this.error('cancelled', 'SCOPE_CHANGED', 'The session or shared folder changed.')); } }
  }
+ private invalidateAssistantReads(grant?: AssistantGrant): void {
+  if (!grant || grant.cancellation.signal.aborted) { return; }
+  grant.cancellation.abort();
+  grant.cancellation = new AbortController();
+ }
  private withdrawScope(session: Session, ownerId: string): void {
+  session.scopes.get(ownerId)?.assistant?.cancellation.abort();
   const scope = this.scopeDescription(session, ownerId);
   if (scope) { this.notifyMembers(session, { protocolVersion: PROTOCOL_VERSION, requestId: randomUUID(), type: 'scope.unavailable', payload: { sessionId: session.id, ownerId, scopeId: scope.scopeId } }); }
   this.cancelRoutes(route => route.scope.sessionId === session.id && route.scope.ownerId === ownerId);
@@ -599,6 +623,7 @@ export class SessionManager {
 		}
 		session.pending.clear();
 		session.shares.clear();
+		for (const scope of session.scopes.values()) { scope.assistant?.cancellation.abort(); }
 		session.scopes.clear();
 	}
 
@@ -621,6 +646,7 @@ export class SessionManager {
 		session.shares.delete(key);
 		share.subscribers.clear();
 		const { ownerId, fileId, generation } = share.snapshot;
+  this.invalidateAssistantReads(session.scopes.get(ownerId)?.assistant);
   this.cancelRoutes(route => route.scope.sessionId === session.id && route.scope.ownerId === ownerId && route.query.kind === 'read' && route.query.fileId === fileId);
 		const message: Extract<ServerMessage, { type: 'file.unshared' }> = { protocolVersion: PROTOCOL_VERSION, requestId,
 			type: 'file.unshared', payload: { sessionId: session.id, ownerId, fileId, generation, reason } };
@@ -632,7 +658,7 @@ export class SessionManager {
 		this.withdrawScope(session, peer.participantId);
 		session.scopes.delete(peer.participantId);
   for (const scope of session.scopes.values()) {
-   if (scope.codex?.viewer === connectionId) { scope.codex = undefined; }
+   if (scope.assistant?.viewer === connectionId) { scope.assistant.cancellation.abort(); scope.assistant = undefined; }
   }
 		this.cancelRoutes(route => route.viewer === connectionId || route.owner === connectionId);
 		for (const [key, share] of session.shares) {

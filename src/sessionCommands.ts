@@ -10,7 +10,7 @@ import { SharedTree, SharedTreeNode } from './sharedTree';
 import { remoteEditorIdentity } from './remoteEditorIdentity';
 import { SessionClient } from './sessionClient';
 import { FileSharing } from './fileSharing';
-import { registerCodexCommands } from './codexCommands';
+import { AssistantPanel } from './assistantPanel';
 import { actionContext, availableSessionActions, sessionActions, type SessionAction } from './sessionActions';
 import { chooseAndReviewScope, chooseFolder, reviewDialog, startReviewedSession } from './sharingSetup';
 
@@ -26,7 +26,6 @@ export function registerSessionCommands(context: vscode.ExtensionContext): void 
  const pruneTimer = setInterval(refreshDiagnostics,60000);
  context.subscriptions.push(output,{dispose:()=>{ clearInterval(pruneTimer); diagnostics.clear(); }});
 	const sharing = new FileSharing(client, message => report(message,'sharing'));
-	registerCodexCommands(context, client, sharing);
 	const tree = new SharedTree(client, sharing);
 	const view = vscode.window.createTreeView('pairbridge.sharedFiles', { treeDataProvider: tree, showCollapseAll: true });
 	const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
@@ -270,6 +269,8 @@ export function registerSessionCommands(context: vscode.ExtensionContext): void 
    finally { busy = false; renderStatus(); }
   })
  );
+ const assistant = new AssistantPanel(client, sharing, renderStatus);
+ context.subscriptions.push(assistant);
  const connections = new Connections(context, client, renderStatus);
  context.subscriptions.push(connections);
  sessionView = new SessionView(context.extensionUri, () => sessionViewModel({
@@ -277,11 +278,12 @@ export function registerSessionCommands(context: vscode.ExtensionContext): void 
   folder: sharing.reviewedScope ? basename(sharing.reviewedScope.root) : undefined,
   requests: client.pendingRequests, peer: client.approvedParticipant?.displayName, peerAvatar: client.approvedParticipant?.avatarUrl,
   canReconnect: client.canReconnect, reconnectsDirectly: client.reconnectsDirectly,
-  connections: connections.model
+  connections: connections.model, assistant: assistant.model
  }), async (action,input) => {
   try {
    const connectionAction = connectionActions.find(candidate => candidate === action);
-   if (connectionAction) { await connections.execute(connectionAction, input); }
+   if (action.startsWith('assistant')) { await assistant.execute(action, input); }
+   else if (connectionAction) { await connections.execute(connectionAction, input); }
    else { await vscode.commands.executeCommand('pairbridge.' + action,input); }
   } catch (error) { report(error); }
  });

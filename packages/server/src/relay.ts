@@ -4,9 +4,10 @@ import { SessionManager } from './sessionManager';
 import { MAX_FRAME_BYTES, REQUESTS_PER_WINDOW, REQUEST_WINDOW_MS } from '@pairbridge/protocol';
 
 import type { IdentityService, VerifiedIdentity } from './identity';
+import { createAssistant } from './assistant';
 import { registerReadySessions } from './readySessions';
 
-export function createRelayServer(identity?: IdentityService) {
+export function createRelayServer(identity?: IdentityService, assistantEnv = process.env, assistantFetch = fetch) {
 	const http = createServer((request, response) => {
   if (request.method === 'GET' && request.url === '/identity/config' && identity) {
    response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -21,6 +22,7 @@ export function createRelayServer(identity?: IdentityService) {
 	const io = new Server(http, { maxHttpBufferSize: MAX_FRAME_BYTES, transports: ['websocket'],
 		allowRequest: (request, callback) => callback(null, !request.headers.origin) });
 	const sessions = new SessionManager();
+ const assistant = createAssistant(sessions, assistantEnv, assistantFetch);
 	io.use((_socket, next) => {
 		next(io.sockets.sockets.size >= 200 ? new Error('Relay connection capacity reached.') : undefined);
 	});
@@ -29,6 +31,15 @@ export function createRelayServer(identity?: IdentityService) {
 		sessions.connect(socket.id, message => socket.emit('pairbridge:message', message), socket.handshake.address, (socket.data.identity as VerifiedIdentity | undefined)?.profile, socket.handshake.auth?.peerProfiles === true);
 		let windowStart = Date.now();
 		let requests = 0;
+  const identity = () => socket.data.identity as VerifiedIdentity | undefined;
+  socket.on('pairbridge:assistantStatus', (sessionId: unknown, ack: unknown) => {
+   if (typeof ack === 'function') { ack(assistant.status(socket.id, sessionId, identity())); }
+  });
+  socket.on('pairbridge:assistantAsk', async (input: unknown, ack: unknown) => {
+   if (typeof ack !== 'function') { return; }
+   const result = await assistant.ask(socket.id, input, identity());
+   if (socket.connected) { ack(result); }
+  });
 		socket.on('pairbridge:request', async (input: unknown, acknowledge: unknown) => {
 			if (Date.now() - windowStart >= REQUEST_WINDOW_MS) { windowStart = Date.now(); requests = 0; }
 			if (++requests > REQUESTS_PER_WINDOW) { socket.disconnect(true); return; }
@@ -36,7 +47,7 @@ export function createRelayServer(identity?: IdentityService) {
    if (user && user.expiresAt <= Date.now()) { socket.disconnect(true); return; }
 			if (typeof acknowledge !== 'function') { return; }
    try {
-    const response = await sessions.request(socket.id, input);
+    const response = await sessions.request(socket.id, input, false);
     if (socket.connected) { acknowledge(response); }
    } catch {
     // An unexpected relay failure must not leave an unknown in-flight session.

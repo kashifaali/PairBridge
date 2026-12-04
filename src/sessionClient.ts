@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { io, type Socket } from 'socket.io-client';
 import { matchesReply } from './responseValidation';
-import { parseServerMessage, PAIRBRIDGE_HOSTED_RELAY, sharedFileKey, type ClientMessage, type ServerMessage, type ErrorCode, type SharedFile, type SharedScope } from '@pairbridge/protocol';
+import { assistantStatusSchema, assistantReplySchema, type AssistantReply, parseServerMessage, PAIRBRIDGE_HOSTED_RELAY, sharedFileKey, type ClientMessage, type ServerMessage, type ErrorCode, type SharedFile, type SharedScope } from '@pairbridge/protocol';
 
 export type TerminalReason = 'disconnected' | 'revoked' | 'left' | 'ended' | 'rejected';
 export type SessionState = { kind: 'idle'; reason?: TerminalReason }
@@ -147,6 +147,19 @@ export class SessionClient extends EventEmitter<{
 		});
 	}
 
+ async assistantStatus(sessionId: string) {
+  if (!this.socket?.connected) { return { supported: false, enabled: false, granted: false }; }
+  try { return assistantStatusSchema.parse(await this.socket.timeout(1800).emitWithAck('pairbridge:assistantStatus', sessionId)); }
+  catch { return { supported: false, enabled: false, granted: false }; }
+ }
+ async askAssistant(input: {sessionId: string; question: string; attachment?: {name: string; content: string}}): Promise<AssistantReply> {
+  const socket = this.socket, epoch = this.scopeEpoch;
+  if (!socket?.connected) { throw new Error('Join a session first.'); }
+  const result = assistantReplySchema.parse(await socket.timeout(48000).emitWithAck('pairbridge:assistantAsk', input));
+  if (this.socket !== socket || epoch !== this.scopeEpoch || !socket.connected) { throw new Error('Session changed.'); }
+  return result;
+ }
+
 	request(input: ClientMessage): Promise<ServerMessage> {
 		const socket = this.socket;
 		if (!socket?.connected) { return Promise.reject(new Error('PairBridge is disconnected. Start or join a session again.')); }
@@ -169,9 +182,7 @@ export class SessionClient extends EventEmitter<{
 					reject(new SessionRequestError(parsed.value.payload.code, parsed.value.payload.message)); return;
 				}
 				// Apply acknowledgement state synchronously before subsequent pushed events.
-				if (!((input.type === 'tree.list' || input.type === 'file.read') && input.payload.purpose === 'codex')) {
-					this.accept(parsed.value, true);
-				}
+				this.accept(parsed.value, true);
 				resolve(parsed.value);
 			});
 		});

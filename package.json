@@ -2,7 +2,7 @@
   "name": "pairbridge",
   "displayName": "PairBridge",
   "description": "Share reviewed code folders with a teammate, browse live files, and copy snippets in native read-only VS Code editors.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "engines": {
     "vscode": "^1.145.0"
   },
@@ -16,28 +16,6 @@
   "main": "./out/extension.js",
   "contributes": {
     "commands": [
-      {
-        "command": "pairbridge.connectCodex",
-        "title": "Connect Codex",
-        "category": "PairBridge",
-        "enablement": "pairbridge.sessionState == host || pairbridge.sessionState == member"
-      },
-      {
-        "command": "pairbridge.disconnectCodex",
-        "title": "Disconnect Codex",
-        "category": "PairBridge"
-      },
-      {
-        "command": "pairbridge.allowCodexReads",
-        "title": "Allow Teammate Codex Reads",
-        "category": "PairBridge",
-        "enablement": "pairbridge.hasSharingScope"
-      },
-      {
-        "command": "pairbridge.revokeCodexReads",
-        "title": "Revoke Teammate Codex Reads",
-        "category": "PairBridge"
-      },
       {
         "command": "pairbridge.openDemoSharedFile",
         "title": "Open Demo Shared File",
@@ -410,7 +388,6 @@
     "package:release": "pnpm run check && node scripts/package.cjs"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
     "@pairbridge/server": "workspace:*",
     "@types/mocha": "^10.0.10",
     "@types/node": "24.x",

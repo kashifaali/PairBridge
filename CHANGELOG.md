@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- Add Ask PairBridge for approved, read-only teammate code investigation inside VS Code.
+- Retire the external Codex MCP integration.
+
 ## 0.2.0
 
 - Join with a private six-digit invite and use your GitHub username and avatar when signed in.

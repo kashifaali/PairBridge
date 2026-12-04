@@ -5,7 +5,7 @@ import { SharedFolderCatalog } from './sharedFolderCatalog';
 import { SessionClient } from './sessionClient';
 import { assertScope, resolveSharingFile, type ReviewedScope, type ResolvedShare } from './sharingPolicy';
 import * as path from 'node:path';
-import { hasLikelyCredential } from './codexPolicy';
+import { hasLikelyCredential } from '@pairbridge/protocol';
 import { assertReviewedSettings } from './sharingConfiguration';
 import { SharedDocumentProvider, sharedScheme, sharedUri } from './sharedDocumentProvider';
 
@@ -26,8 +26,8 @@ export class FileSharing implements vscode.Disposable {
 	private epoch = 0;
 	private scope?: ReviewedScope;
 	private settingScope = false;
-	private codexGrantId?: string;
-	get allowsCodexReads(): boolean { return !!this.codexGrantId; }
+	private assistantGrantId?: string;
+	get allowsAssistantReads(): boolean { return !!this.assistantGrantId; }
  private readonly deletedBuffers = new WeakSet<vscode.TextDocument>();
  private readonly invalidatedIds = new Set<string>();
  private treeTimer?: ReturnType<typeof setTimeout>;
@@ -72,7 +72,7 @@ export class FileSharing implements vscode.Disposable {
 	};
 	private readonly onState = () => {
 		const state = this.client.state;
-		if (state.kind === 'host' && !this.client.approvedParticipant) { this.codexGrantId = undefined; }
+		if (state.kind === 'host' && !this.client.approvedParticipant) { this.assistantGrantId = undefined; }
 		if (state.kind !== 'host' && state.kind !== 'member') {
    if (state.kind === 'idle' && state.reason === 'disconnected' && this.client.canReconnect) {
     if (this.viewing.size) {
@@ -262,21 +262,21 @@ export class FileSharing implements vscode.Disposable {
 		}
 	}
 
- async setCodexAccess(allow: boolean, expectedScope?: ReviewedScope): Promise<void> {
-  if (!allow) { this.codexGrantId = undefined; }
+ async setAssistantAccess(allow: boolean, expectedScope?: ReviewedScope): Promise<void> {
+  if (!allow) { this.assistantGrantId = undefined; }
   const state = this.identity();
   const teammate = () => state.kind === 'member' ? state.hostId : this.client.approvedParticipant?.participantId;
   const viewerId = allow ? teammate() : null;
-  if (viewerId === undefined) { throw new Error('Approve your teammate before granting Codex access.'); }
+  if (viewerId === undefined) { throw new Error('Approve your teammate before granting Ask PairBridge access.'); }
   const scope = await this.validScope();
-  if (allow && scope !== expectedScope) { throw new Error('The reviewed folder changed. Confirm Codex access again.'); }
+  if (allow && scope !== expectedScope) { throw new Error('The reviewed folder changed. Confirm Ask PairBridge access again.'); }
   const grantId = allow ? randomUUID() : null;
-  const response = await this.client.request({ protocolVersion: 2, requestId: randomUUID(), type: 'codex.grant',
+  const response = await this.client.request({ protocolVersion: 2, requestId: randomUUID(), type: 'assistant.grant',
    payload: { sessionId: state.sessionId, scopeId: scope.id, ownerId: state.participantId, grantId, viewerId } });
-  if (response.type !== 'codex.grantChanged' || this.scope !== scope || (allow && teammate() !== viewerId)) {
-   throw new Error('The reviewed folder or teammate changed. Confirm Codex access again.');
+  if (response.type !== 'assistant.grantChanged' || this.scope !== scope || (allow && teammate() !== viewerId)) {
+   throw new Error('The reviewed folder or teammate changed. Confirm Ask PairBridge access again.');
   }
-  this.codexGrantId = grantId ?? undefined;
+  this.assistantGrantId = grantId ?? undefined;
  }
 
  async openEntry(scope: SharedScope, entry: TreeEntry): Promise<vscode.TextEditor> {
@@ -445,13 +445,13 @@ export class FileSharing implements vscode.Disposable {
    const state = this.identity(); const scope = await this.validScope(); const catalog = this.catalog;
    if (!catalog || message.payload.sessionId !== state.sessionId || message.payload.ownerId !== state.participantId || message.payload.scopeId !== scope.id) { throw new Error('Reviewed scope changed.'); }
    const { query, grantId } = message.payload;
-   if (grantId && this.codexGrantId !== grantId) { throw new Error('Codex access is disabled.'); }
+   if (grantId && this.assistantGrantId !== grantId) { throw new Error('Ask PairBridge access is disabled.'); }
    if (query.kind === 'tree') {
     const page = await catalog.list(query.directoryId, query.cursor);
     if (this.scope !== scope) { throw new Error('Reviewed scope changed.'); }
     result = { kind: 'tree', page: { sessionId: state.sessionId, ownerId: state.participantId, scopeId: scope.id, directoryId: query.directoryId, cursor: query.cursor, ...page } };
    } else if (grantId) {
-    result = { kind: 'read', snapshot: await this.readForCodex(scope, catalog, query, state) };
+    result = { kind: 'read', snapshot: await this.readForAssistant(scope, catalog, query, state) };
    } else {
     local = [...this.local.values()].find(item => item.file.fileId === query.fileId && item.file.generation === query.generation);
     if (!local) {
@@ -473,11 +473,11 @@ export class FileSharing implements vscode.Disposable {
     local.revision = catalog.nextRevision(local.file.fileId, local.revision);
     result = { kind: 'read', snapshot: { ...local.file, revision: local.revision, content } };
    }
-   if (grantId && this.codexGrantId !== grantId) { throw new Error('Codex access is disabled.'); }
+   if (grantId && this.assistantGrantId !== grantId) { throw new Error('Ask PairBridge access is disabled.'); }
   } catch (error) {
    const detail = error instanceof Error ? error.message : '';
-   result = { kind: 'error', error: { code: detail === 'Codex access is disabled.' ? 'NOT_AUTHORIZED' : detail === 'Possible credential in source.' ? 'EXCLUDED_FILE' : /256 KiB/.test(detail) ? 'PAYLOAD_TOO_LARGE' : /binary/i.test(detail) ? 'UNSUPPORTED_FILE' : /scope|review/i.test(detail) ? 'SCOPE_CHANGED' : /limit/.test(detail) ? 'SESSION_FULL' : 'FILE_NOT_FOUND',
-    message: /^(?:Codex access is disabled|Possible credential in source)\.$/.test(detail) ? detail : /256 KiB/.test(detail) ? 'This file exceeds the 256 KiB text limit.' : /binary/i.test(detail) ? 'This file contains unsupported binary content.' : /limit/.test(detail) ? 'Active file or tree limit reached. Close a shared tab or choose a smaller folder.' : 'The requested file or folder is unavailable, excluded or changed. Refresh the shared tree.' } };
+   result = { kind: 'error', error: { code: detail === 'Ask PairBridge access is disabled.' ? 'NOT_AUTHORIZED' : detail === 'Possible credential in source.' ? 'EXCLUDED_FILE' : /256 KiB/.test(detail) ? 'PAYLOAD_TOO_LARGE' : /binary/i.test(detail) ? 'UNSUPPORTED_FILE' : /scope|review/i.test(detail) ? 'SCOPE_CHANGED' : /limit/.test(detail) ? 'SESSION_FULL' : 'FILE_NOT_FOUND',
+    message: /^(?:Ask PairBridge access is disabled|Possible credential in source)\.$/.test(detail) ? detail : /256 KiB/.test(detail) ? 'This file exceeds the 256 KiB text limit.' : /binary/i.test(detail) ? 'This file contains unsupported binary content.' : /limit/.test(detail) ? 'Active file or tree limit reached. Close a shared tab or choose a smaller folder.' : 'The requested file or folder is unavailable, excluded or changed. Refresh the shared tree.' } };
   }
   try {
    await this.client.request({ protocolVersion: 2, requestId: message.requestId, type: 'source.result', payload: { sessionId: message.payload.sessionId, scopeId: message.payload.scopeId, result } });
@@ -505,7 +505,7 @@ export class FileSharing implements vscode.Disposable {
   return { uri, document, source };
  }
 
- private async readForCodex(scope: ReviewedScope, catalog: SharedFolderCatalog, query: Extract<SourceQuery, { kind: 'read' }>, state: ReturnType<FileSharing['identity']>) {
+ private async readForAssistant(scope: ReviewedScope, catalog: SharedFolderCatalog, query: Extract<SourceQuery, { kind: 'read' }>, state: ReturnType<FileSharing['identity']>) {
   const selected = [...this.local.values()].find(item => !item.lazy && item.ready &&
    item.file.fileId === query.fileId && item.file.generation === query.generation);
   let document: vscode.TextDocument;
@@ -582,7 +582,7 @@ export class FileSharing implements vscode.Disposable {
 		if (Buffer.byteLength(content, 'utf8') > MAX_DOCUMENT_BYTES) { throw new Error('Shared text must be at most 256 KiB. Sharing has stopped if a live file exceeded this limit.'); }
 	}
 	private clearOwned(): void {
-		this.codexGrantId = undefined;
+		this.assistantGrantId = undefined;
 		this.epoch += 1; clearTimeout(this.treeTimer); this.treeTimer = undefined; clearTimeout(this.renameTimer); this.renaming.clear(); this.invalidatedIds.clear(); clearTimeout(this.timer); this.timer = undefined; this.local.clear(); this.pending.clear(); this.scope = undefined; this.catalog = undefined;
 		for (const item of this.scopeWatchers.splice(0)) { item.dispose(); }
 		for (const item of this.sourceWatchers.values()) { item.dispose(); } this.sourceWatchers.clear();

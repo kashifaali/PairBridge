@@ -82,6 +82,21 @@
    ${requests || '<p>No session requests yet.</p>'}</div>
    <form id="github-search" class="search-field"><label class="sr-only" for="github-username">Find a teammate</label><input id="github-username" type="search" placeholder="GitHub username" autocomplete="off" spellcheck="false" minlength="2" maxlength="39" required value="${esc(searchDraft)}"><button class="icon-button" type="submit" aria-label="Search GitHub users" title="Search" ${sending || account.busy ? 'disabled' : ''}>${glyph('search')}</button></form>${results}${recent ? heading('Recent connections')+recent : ''}`;
  };
+ let assistantQuestion = '', assistantAttach;
+ const assistantPanel = () => {
+  const ai = state.assistant;
+  if (!ai || (!ai.canConsent && !ai.enabled)) { return ''; }
+  const consent = ai.canConsent ? button(ai.consent ? 'Revoke AI access' : 'Allow Ask PairBridge', ai.consent ? 'assistantRevoke' : 'assistantAllow','quiet compact') : '';
+  const form = ai.enabled && ai.granted ? `<form id="assistant-form">
+   <label class="sr-only" for="assistant-question">Debugging question</label>
+   <textarea id="assistant-question" maxlength="1500" rows="3" placeholder="Ask about your teammate’s code" required>${esc(assistantQuestion)}</textarea>
+   ${ai.attachmentName ? `<label class="row assistant-attachment"><input id="assistant-attach" type="checkbox" ${assistantAttach && assistantAttach === ai.attachmentId ? 'checked' : ''}> Attach ${esc(ai.attachmentName)}</label>` : ''}
+   <button class="primary" ${ai.working || sending ? 'disabled' : ''}>${ai.working ? 'Checking shared code…' : 'Ask'}</button></form>`
+    : ai.enabled ? '<p>Ask your teammate to allow AI access to their shared folder.</p>' : '';
+  return `<section class="assistant-panel">${heading('Ask PairBridge',consent)}${form}
+   ${ai.error ? `<p role="status">${esc(ai.error)}</p>` : ''}
+   ${ai.answer ? card(`<p class="assistant-answer">${esc(ai.answer)}</p>${(ai.references || []).map((reference,index) => button(esc(reference.path + ':' + reference.line),'assistantOpen','quiet compact',`data-reference="${index}"`)).join('')}`) : ''}</section>`;
+ };
  const home = () => {
   if (state.connecting) { return `${card('<strong>Connecting…</strong><p>Setting up your session.</p>')}<p>Connection attempts time out automatically.</p>`; }
   if (state.state.kind === 'pending') { return `<span class="badge warning">Awaiting approval</span><h1>Almost connected.</h1><p>Your request has been sent. The host needs to approve you before you can view their shared code.</p>${card(`<strong class="row">${icon('shield')}No file access yet</strong><p>You haven’t shared your own folder. You can choose to share after joining.</p>`)}${button('Cancel request','cancelJoin')}`; }
@@ -116,7 +131,7 @@
   const request = active?.dataset?.request;
   const selection = typeof active?.selectionStart === 'number' ? [active.selectionStart,active.selectionEnd] : undefined;
   app.classList.toggle('reviewing',!!review);
-  app.innerHTML = `<div id="announcement" class="sr-only" role="status" aria-live="polite">${esc(state.title)}${sending || state.busy ? '. Working…' : ''}</div><div class="content">${review ? reviewScreen() : screen === 'join' && state.state.kind === 'idle' ? join() : accountPanel() + home()}</div>${bottomActions()}`;
+  app.innerHTML = `<div id="announcement" class="sr-only" role="status" aria-live="polite">${esc(state.title)}${sending || state.busy ? '. Working…' : ''}</div><div class="content">${review ? reviewScreen() : screen === 'join' && state.state.kind === 'idle' ? join() : accountPanel() + home() + (['host','member'].includes(state.state.kind) ? assistantPanel() : '')}</div>${bottomActions()}`;
   if (openPopover) { document.getElementById(openPopover)?.showPopover(); }
   if (focus) {
    const input = document.getElementById(focus); input?.focus();
@@ -127,13 +142,18 @@
   for (const element of app.querySelectorAll('[data-action]')) {
    const action = element.dataset.action;
    if (accountActions.includes(action) && state.connections && !state.connections.busy) { continue; }
-   if (state.actions.includes(action) || ['joinForm','back','manage','browseSharedFiles','stopSharingFolder','approve','reject','showDiagnostics','clearDiagnostics'].includes(action) || action.startsWith('review:')) { continue; }
+   if (action.startsWith('assistant') || state.actions.includes(action) || ['joinForm','back','manage','browseSharedFiles','stopSharingFolder','approve','reject','showDiagnostics','clearDiagnostics'].includes(action) || action.startsWith('review:')) { continue; }
    element.disabled = true;
   }
  }
- app.addEventListener('input',event => { if (event.target.id === 'github-username') { searchDraft = event.target.value; } if (event.target.id === 'invite') { draft.invite = event.target.value; event.target.setCustomValidity(''); } if (event.target.id === 'name') { draft.name = event.target.value; document.getElementById('invite')?.setCustomValidity(''); } });
+ app.addEventListener('input',event => { if (event.target.id === 'assistant-question') { assistantQuestion = event.target.value; } if (event.target.id === 'assistant-attach') { assistantAttach = event.target.checked ? state.assistant?.attachmentId : undefined; } if (event.target.id === 'github-username') { searchDraft = event.target.value; } if (event.target.id === 'invite') { draft.invite = event.target.value; event.target.setCustomValidity(''); } if (event.target.id === 'name') { draft.name = event.target.value; document.getElementById('invite')?.setCustomValidity(''); } });
  app.addEventListener('submit',event => {
   event.preventDefault(); if (sending || state.busy) { return; }
+  if (event.target.id === 'assistant-form') {
+   const attach = assistantAttach;
+   assistantAttach = undefined;
+   send('assistantAsk',{question: assistantQuestion, attach}); return;
+  }
   if (event.target.id === 'github-search') { send('githubSearch',searchDraft); return; }
   const inviteCode = draft.invite.trim();
   if (!/^(?:\d{6}|[a-f0-9]{32})$/.test(inviteCode)) { document.getElementById('invite').setCustomValidity('Enter the six-digit invite code.'); document.getElementById('invite').reportValidity(); return; }
@@ -148,13 +168,13 @@
   if (action === 'back' || action === 'manage') { screen = action === 'back' ? 'home' : 'manage'; render(); app.querySelector('h1, .content button')?.focus(); return; }
   if (action.startsWith('review:')) { vscode.postMessage({type:'review',reviewId:review.id,choice:action.slice(7)}); return; }
   if (action === 'approve' || action === 'reject') { send('reviewJoinRequests',{joinRequestId:target.dataset.request,approve:action==='approve'}); return; }
-  send(action,accountActions.includes(action) ? target.dataset.request : undefined);
+  send(action,action === 'assistantOpen' ? Number(target.dataset.reference) : accountActions.includes(action) ? target.dataset.request : undefined);
  });
  window.addEventListener('message',event => {
   if (event.data.type !== 'state') { return; }
   const previous = state?.state.kind;
   state = event.data.model; revision = event.data.revision; review = event.data.review; sending = false;
-  if (previous && previous !== state.state.kind) { screen = 'home'; draft = {invite:'',name:''}; }
+  if (previous && previous !== state.state.kind) { screen = 'home'; draft = {invite:'',name:''}; assistantQuestion = ''; assistantAttach = undefined; }
   render();
   if (previous && previous !== state.state.kind) { const heading = app.querySelector('h1, .content strong'); if (heading) { heading.tabIndex = -1; heading.focus(); } }
  });

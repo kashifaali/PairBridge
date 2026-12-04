@@ -95,6 +95,19 @@ async function main() {
   assert.equal(await evaluate('document.querySelector(".action-bar") === null'),true);
   await click('[data-action=leaveSession]');
   assert.equal((await last()).action,'leaveSession');
+  const ai = {enabled:true, granted:true, canConsent:true, consent:true, attachmentName:'client.ts', attachmentId:'editor_1',
+   answer:'Check your teammate’s field <img src=x onerror="window.injected=true">', references:[{path:'src/api.ts',line:12}]};
+  await render({...member,assistant:ai});
+  assert.equal(await evaluate('document.querySelector("#assistant-attach").checked'),false);
+  await evaluate(`const aiField=document.querySelector('#assistant-question');aiField.value='Find the field mismatch';aiField.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#assistant-attach').click();document.querySelector('#assistant-form').requestSubmit();`);
+  assert.deepEqual((await last()).input,{question:'Find the field mismatch',attach:'editor_1'});
+  await render({...member,assistant:ai});
+  assert.equal(await evaluate('document.querySelector("#assistant-attach").checked'),false);
+  assert.equal(await evaluate('document.querySelector(".assistant-answer img")===null'),true);
+  await click('[data-action=assistantOpen]');
+  assert.equal((await last()).input,0);
+  await render({...member,assistant:{...ai,granted:false,answer:undefined}});
+  assert.equal(await evaluate('document.querySelector("#assistant-form")===null'),true);
   const scenes=[['idle',base],['host',{...host,requests:[]}],['participant',member],['waiting',pendingModel],['approval',host],['disconnected',{...base,state:{kind:'idle',reason:'disconnected'},title:'Disconnected · content unavailable',detail:'Reconnect with fresh approval.',canReconnect:true,actions:['startSession','joinSession','reconnectSession']}],['github-profile',signedIn]];
   for(const theme of ['dark','light','high-contrast']) {
    await evaluate(`document.body.className='vscode-${theme}';document.documentElement.style.cssText=${JSON.stringify('--vscode-font-family:Ubuntu,Arial,sans-serif;--vscode-foreground:#e8ebef;--vscode-sideBar-background:#181b20;--vscode-descriptionForeground:#abb4c2;--vscode-editorWidget-background:#20242b;--vscode-widget-border:#333a45;--vscode-button-background:#2875d5;--vscode-button-foreground:#fff;--vscode-button-secondaryBackground:#20242b;--vscode-button-secondaryForeground:#e8ebef;--vscode-textLink-foreground:#7ab4ff;--vscode-list-inactiveSelectionBackground:#243b58;--vscode-input-background:#101215;--vscode-input-foreground:#e8ebef;--vscode-focusBorder:#7ab4ff;--vscode-testing-iconPassed:#7dddb5;--vscode-errorForeground:#f4a1a1;--vscode-editorWarning-foreground:#f0cb82;--vscode-contrastBorder:#fff')};`);

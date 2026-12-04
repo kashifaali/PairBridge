@@ -1,8 +1,8 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { hasLikelyCredential } from '../codexPolicy';
+import { hasLikelyCredential } from '@pairbridge/protocol';
 
-test('Codex blocks common credential literals and connection secrets but allows references and field names', () => {
+test('Ask PairBridge blocks common credential literals and connection secrets but allows references and field names', () => {
  for (const content of [
   'const clientSecret = "fake-test-value";',
   'api_key: `synthetic-key`',

@@ -22,11 +22,13 @@ The relay stores session state and active shared buffers in process memory. It h
 
 The relay also processes connection addresses and request counts for connection and abuse controls. Render and its infrastructure providers may process network metadata and operational logs under their policies. See https://render.com/privacy.
 
-## Optional Codex reads
+## Ask PairBridge
 
-Owners explicitly allow a teammate to send eligible source from their reviewed folder and selected shares to Codex. This includes the latest editor content, including unsaved edits. PairBridge requests code on demand. The MCP connection uses a user-private local socket, and the relay forwards the authorized request through the active PairBridge session without creating a live-tab subscription. PairBridge applies the reviewed folder policy and checks for common credential patterns. Those checks can miss secrets.
+The file owner explicitly grants AI access to their reviewed folder. Questions, optional attachments and relevant code excerpts, including eligible unsaved edits, are sent to OpenAI to answer the question. PairBridge checks sharing exclusions and common credential patterns. Credential detection is best-effort.
 
-Revoking Codex reads, withdrawing the folder, losing membership, or ending the session blocks future requests. Code already returned can remain in the teammate’s Codex chat or generated output and is subject to the teammate’s Codex account settings and OpenAI terms.
+PairBridge holds the question and evidence in memory for the run. It sends Responses API requests with storage disabled and excludes prompts, source and answers from its application logs. OpenAI API data handling is governed by its data controls. Revocation stops future reads and cancels active requests. Information already sent or copied cannot be recalled.
+
+See [OpenAI API data controls](https://developers.openai.com/api/docs/guides/your-data).
 
 ## Local diagnostics
 

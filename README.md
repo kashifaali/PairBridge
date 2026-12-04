@@ -36,17 +36,16 @@ Read the [privacy information](https://github.com/kashifaali/PairBridge/blob/mai
 
 Use the Session menu **Help & diagnostics** to open safe diagnostic codes. These diagnostics omit source text, file paths and invites. Share codes and reproduction steps through the [issue tracker](https://github.com/kashifaali/PairBridge/issues). Redact private information from screenshots.
 
-## Read a teammate’s shared files with Codex
+## Ask PairBridge
 
-PairBridge provides two read-only MCP tools, `list_shared_files` and `read_shared_file`. Either participant can grant access to their own reviewed folder and selected files, including unsaved edits and eligible files added while the grant is active. The teammate granting access can use PairBridge without installing Codex.
+Ask PairBridge is a read-only debugging agent built into the VS Code sidebar. It finds and reads relevant lines from a teammate’s AI-approved shared folder and returns clickable file references.
 
-1. Install the MCP-enabled PairBridge build in both VS Code windows. For local development, run `pnpm install`, then `pnpm run server`. In both windows, set **PairBridge: Server URL** to `http://127.0.0.1:43123`. Start a session and join using its six-digit invite.
-2. In the owner’s window, review a folder and run **PairBridge: Allow Teammate Codex Reads** from the Command Palette. Read the confirmation and choose **Allow Codex Reads**.
-3. In the reader’s local Linux or macOS VS Code window, run **PairBridge: Connect Codex**. Paste the copied command into a terminal with Node.js and the Codex CLI. It has the form `codex mcp add pairbridge -- node '<MCP script>' '<session socket>'`.
-4. Start a new Codex session and ask “Use PairBridge to list my teammate’s shared files. Open the API client and tell me which endpoint it calls, with the file and line number.” Codex can open nested directories and continue through pages or long lines using the returned IDs and cursors.
-5. Run **PairBridge: Revoke Teammate Codex Reads** in the owner’s window and retry the read. Future requests should fail. Ending the session or disconnecting stops access. When starting a new PairBridge session, run **Connect Codex** again, apply the new command, and start a fresh Codex session.
+1. Sign in to PairBridge with your GitHub account and join a session.
+2. The file owner reviews and shares their folder, then selects **Allow Ask PairBridge**.
+3. Ask a question in the sidebar. Optionally attach the active local workspace file shown beside **Attach**.
+4. Open a cited file by selecting its reference. The owner can revoke future access from the same panel.
 
-Both extensions and the relay need this feature update. The MCP subprocess runs locally and uses the active PairBridge session. Existing sharing exclusions still apply, and reads block common credential patterns. Review the folder before granting access. See [privacy details](PRIVACY.md) and the [Codex MCP setup guide](https://developers.openai.com/codex/mcp).
+Configure `OPENAI_API_KEY` in Render before deploying the updated relay. Ask PairBridge is available to all verified GitHub users once the key is configured. The relay accepts ten questions per eligible account and forty total per process, with a 45-second deadline per question. Process restarts reset these counters. Use synthetic source for the demo.
 
 ## Development
 
@@ -58,7 +57,7 @@ pnpm run check
 pnpm run test:package
 ```
 
-`test:package` builds the release VSIX and verifies it in an isolated VS Code profile. Linux headless checks need Xvfb. The artifact is `artifacts/pairbridge-0.2.0.vsix`. Packaging does not publish the extension.
+`test:package` builds the release VSIX and verifies it in an isolated VS Code profile. Linux headless checks need Xvfb. The artifact is `artifacts/pairbridge-0.3.0.vsix`. Packaging does not publish the extension.
 
 For local F5 development, run `pnpm run server`, launch the two participant configuration, and set both development windows' **PairBridge: Server URL** to `http://127.0.0.1:43123`.
 

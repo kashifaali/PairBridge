@@ -8,7 +8,7 @@ const replies: Record<ClientMessage['type'], ServerMessage['type']> = {
  'file.share': 'file.available', 'file.unshare': 'file.unshared', 'file.open': 'document.snapshot',
  'file.subscribe': 'document.snapshot', 'file.unsubscribe': 'file.unsubscribed',
  'file.read': 'document.snapshot', 'tree.list': 'tree.entries', 'tree.changed': 'tree.changed',
- 'codex.grant': 'codex.grantChanged', 'file.relocate': 'file.relocated', 'source.result': 'source.accepted',
+ 'assistant.grant': 'assistant.grantChanged', 'file.relocate': 'file.relocated', 'source.result': 'source.accepted',
  'document.snapshot': 'sync.ack', 'sync.resync': 'document.snapshot', 'sync.ack': 'sync.ack'
 };
 // An acknowledgement must describe this operation, not just reuse its request ID.

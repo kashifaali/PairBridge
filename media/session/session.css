@@ -88,3 +88,8 @@ body.vscode-high-contrast .card,body.vscode-high-contrast-light .card,body.vscod
 .requests-popover .card { margin-block: 8px 0; }
 #requests-toggle { position: relative; overflow: visible; }
 .request-count { position: absolute; top: -3px; inset-inline-end: -5px; min-width: 14px; padding: 0 3px; border-radius: 9px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); font-size: 9px; line-height: 14px; }
+
+.assistant-panel form { display: grid; gap: 8px; }
+.assistant-panel textarea { font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-widget-border)); border-radius: 4px; padding: 8px; resize: vertical; width: 100%; }
+.assistant-panel .assistant-attachment input { width: auto; min-height: 0; }
+.assistant-answer { white-space: pre-wrap; }

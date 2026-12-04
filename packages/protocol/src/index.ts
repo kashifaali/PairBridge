@@ -114,16 +114,16 @@ const sourceResultSchema = z.discriminatedUnion('kind', [
 ]);
 export type SourceResult = z.infer<typeof sourceResultSchema>;
 const sourceScope = { ...session, ownerId: idSchema, scopeId: idSchema };
-const codexPurpose = { purpose: z.literal('codex').optional() };
-const codexGrant = { ...sourceScope, grantId: idSchema.nullable(), viewerId: idSchema.nullable() };
+const assistantPurpose = { purpose: z.literal('assistant').optional() };
+const assistantGrant = { ...sourceScope, grantId: idSchema.nullable(), viewerId: idSchema.nullable() };
 
 const treeChangedSchema = z.strictObject({ ...envelope, type: z.literal('tree.changed'), payload: z.strictObject({ ...sourceScope, invalidated: z.array(idSchema).max(MAX_CATALOG_ENTRIES).optional() }) });
 const relocationPayload = z.strictObject({ ...sourceScope, previous: sharedFileSchema, replacement: sharedFileSchema, onDemand: z.boolean() });
 export const clientMessageSchema = z.discriminatedUnion('type', [
- z.strictObject({ ...envelope, type: z.literal('codex.grant'), payload: z.strictObject(codexGrant) }),
+ z.strictObject({ ...envelope, type: z.literal('assistant.grant'), payload: z.strictObject(assistantGrant) }),
  treeChangedSchema, z.strictObject({ ...envelope, type: z.literal('file.relocate'), payload: relocationPayload }),
- z.strictObject({ ...envelope, type: z.literal('tree.list'), payload: z.strictObject({ ...sourceScope, ...codexPurpose, directoryId: idSchema, cursor: z.number().int().min(0).max(MAX_CATALOG_ENTRIES) }) }),
- z.strictObject({ ...envelope, type: z.literal('file.read'), payload: z.strictObject({ ...sourceScope, ...codexPurpose, fileId: idSchema, generation: idSchema }) }),
+ z.strictObject({ ...envelope, type: z.literal('tree.list'), payload: z.strictObject({ ...sourceScope, ...assistantPurpose, directoryId: idSchema, cursor: z.number().int().min(0).max(MAX_CATALOG_ENTRIES) }) }),
+ z.strictObject({ ...envelope, type: z.literal('file.read'), payload: z.strictObject({ ...sourceScope, ...assistantPurpose, fileId: idSchema, generation: idSchema }) }),
  z.strictObject({ ...envelope, type: z.literal('source.result'), payload: z.strictObject({ ...session, scopeId: idSchema, result: sourceResultSchema }) }),
 	z.strictObject({ ...envelope, type: z.literal('scope.set'), payload: z.strictObject({ ...session, scopeId: idSchema, rules: sharingRulesSchema, browse: z.boolean().optional(), label: z.string().min(1).max(128).optional() }) }),
 	z.strictObject({ ...envelope, type: z.literal('scope.clear'), payload: z.strictObject(session) }),
@@ -162,7 +162,7 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
  z.strictObject({ ...envelope, type: z.literal('scope.unavailable'), payload: z.strictObject(sourceScope) }),
  z.strictObject({ ...envelope, type: z.literal('tree.entries'), payload: treePageSchema }),
  z.strictObject({ ...envelope, type: z.literal('source.request'), payload: z.strictObject({ ...sourceScope, query: sourceQuerySchema, grantId: idSchema.optional() }) }),
- z.strictObject({ ...envelope, type: z.literal('codex.grantChanged'), payload: z.strictObject(codexGrant) }),
+ z.strictObject({ ...envelope, type: z.literal('assistant.grantChanged'), payload: z.strictObject(assistantGrant) }),
  z.strictObject({ ...envelope, type: z.literal('source.accepted'), payload: z.strictObject(session) }),
  z.strictObject({ ...envelope, type: z.literal('source.release'), payload: z.strictObject({ ...sourceScope, fileId: idSchema, generation: idSchema }) }),
 	z.strictObject({ ...envelope, type: z.literal('scope.ready'), payload: z.strictObject({ ...session, ownerId: idSchema, scopeId: idSchema }) }),
@@ -219,3 +219,19 @@ export function parseClientMessage(input: unknown): ParseResult<ClientMessage> {
 export function parseServerMessage(input: unknown): ParseResult<ServerMessage> {
 	return parseMessage(serverMessageSchema, input);
 }
+
+export const assistantAskSchema = z.strictObject({
+ sessionId: idSchema,
+ question: z.string().trim().min(1).max(1500),
+ attachment: z.strictObject({ name: relativePathSchema, content: z.string().min(1).max(8192) }).optional()
+});
+export const assistantStatusSchema = z.strictObject({ supported: z.boolean(), enabled: z.boolean(), granted: z.boolean() });
+export const assistantReplySchema = z.discriminatedUnion('ok', [
+ z.strictObject({ ok: z.literal(false), message: z.string().max(200) }),
+ z.strictObject({ ok: z.literal(true), answer: z.string().max(4000), references: z.array(z.strictObject({
+  file: sharedFileSchema, line: z.number().int().positive()
+ })).max(6) })
+]);
+export type AssistantReply = z.infer<typeof assistantReplySchema>;
+
+export { hasLikelyCredential } from './assistantPolicy';

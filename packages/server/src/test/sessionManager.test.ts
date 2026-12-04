@@ -284,14 +284,14 @@ test('leave/revoke clears owned content and subscriptions; a new applicant recei
 	assert.ok(!f.inbox.get('other')!.some(message => message.type === 'file.available' && message.payload.ownerId === guestFile.ownerId));
 });
 
-test('Codex requires the exact approved viewer and cancels pending routes when the owner revokes', async () => {
+test('Ask PairBridge requires the exact approved viewer and cancels pending routes when the owner revokes', async () => {
  const f = fixture();
  const ownerId = f.created.payload.hostId;
- const scopeId = 'codex_scope';
+ const scopeId = 'assistant_scope';
  const scope = { sessionId: f.sessionId, scopeId, ownerId };
  assert.equal(f.send('host', 'scope.set', { sessionId: f.sessionId, scopeId, rules: defaultSharingRules, browse: true }).type, 'scope.ready');
- const list = (viewer: string, codex = true) => f.manager.request(viewer, { protocolVersion: 2, requestId: randomUUID(), type: 'tree.list',
-  payload: { ...scope, directoryId: 'root', cursor: 0, ...(codex ? { purpose: 'codex' } : {}) } });
+ const list = (viewer: string, assistant = true) => f.manager.request(viewer, { protocolVersion: 2, requestId: randomUUID(), type: 'tree.list',
+  payload: { ...scope, directoryId: 'root', cursor: 0, ...(assistant ? { purpose: 'assistant' } : {}) } });
  const joinId = f.join();
  expectError(await list('guest'), 'APPROVAL_REQUIRED');
  expectError(await list('outsider'), 'NOT_AUTHORIZED');
@@ -300,9 +300,9 @@ test('Codex requires the exact approved viewer and cancels pending routes when t
  if (approved.type !== 'session.approved') { throw new Error('Guest not approved'); }
  const consent = { ...scope, viewerId: approved.payload.participantId, grantId: 'grant_one' };
  expectError(await list('guest'), 'NOT_AUTHORIZED');
- expectError(f.send('host', 'codex.grant', { ...consent, viewerId: 'wrong_teammate' }), 'NOT_AUTHORIZED');
- expectError(f.send('guest', 'codex.grant', consent), 'SCOPE_CHANGED');
- assert.equal(f.send('host', 'codex.grant', consent).type, 'codex.grantChanged');
+ expectError(f.send('host', 'assistant.grant', { ...consent, viewerId: 'wrong_teammate' }), 'NOT_AUTHORIZED');
+ expectError(f.send('guest', 'assistant.grant', consent), 'SCOPE_CHANGED');
+ assert.equal(f.send('host', 'assistant.grant', consent).type, 'assistant.grantChanged');
 
  const human = list('guest', false);
  const humanRequest = f.inbox.get('host')!.at(-1);
@@ -317,13 +317,13 @@ test('Codex requires the exact approved viewer and cancels pending routes when t
  const agentRequest = f.inbox.get('host')!.at(-1);
  assert.ok(agentRequest?.type === 'source.request');
  assert.equal(agentRequest.payload.grantId, 'grant_one');
- const revoked = f.send('host', 'codex.grant', { ...scope, viewerId: null, grantId: null });
- assert.equal(revoked.type, 'codex.grantChanged');
+ const revoked = f.send('host', 'assistant.grant', { ...scope, viewerId: null, grantId: null });
+ assert.equal(revoked.type, 'assistant.grantChanged');
  expectError(await pending, 'SCOPE_CHANGED');
  expectError(await complete(agentRequest.requestId), 'REQUEST_NOT_FOUND');
  expectError(await list('guest'), 'NOT_AUTHORIZED');
 
- assert.equal(f.send('host', 'codex.grant', consent).type, 'codex.grantChanged');
+ assert.equal(f.send('host', 'assistant.grant', consent).type, 'assistant.grantChanged');
  assert.equal(f.send('guest', 'session.leave', { sessionId: f.sessionId }).type, 'session.left');
  assert.equal(f.approve(f.join('other')).type, 'session.approved');
  expectError(await list('other'), 'NOT_AUTHORIZED');

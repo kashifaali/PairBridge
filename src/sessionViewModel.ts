@@ -1,3 +1,4 @@
+import type { AssistantPanel } from './assistantPanel';
 import type { ConnectionsModel } from './connections';
 import type { SessionState } from './sessionClient';
 import type { SessionAction } from './sessionActions';
@@ -17,6 +18,7 @@ export interface SessionViewModel {
  reconnectsDirectly?: boolean;
  canReconnect: boolean;
  connections?: ConnectionsModel;
+ assistant?: AssistantPanel['model'];
 }
 export function sessionViewModel(input: Omit<SessionViewModel, 'title' | 'detail'>): SessionViewModel {
  return { ...input, ...sessionPresentation(input.state, input.connecting) };
@@ -31,6 +33,9 @@ export function permittedViewAction(action: unknown, model: SessionViewModel): a
  if (typeof action === 'string' && [
   'githubSignIn','githubSignOut','githubSearch','githubRequest','githubAccept','githubDecline','githubCancel','githubReady','githubStopWaiting'
  ].includes(action)) { return !!model.connections && !model.connections.busy; }
+ if (typeof action === 'string' && ['assistantAsk','assistantOpen','assistantAllow','assistantRevoke'].includes(action)) {
+  return !!model.assistant && ['host','member'].includes(model.state.kind);
+ }
  if (action === 'manageSession') { return true; }
  if (action === 'stopSharingFolder') { return !!model.folder && ['host', 'member'].includes(model.state.kind); }
  if (action === 'browseSharedFiles') { return ['host', 'member'].includes(model.state.kind); }
